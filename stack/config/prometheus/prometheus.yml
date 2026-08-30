@@ -1,7 +1,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # prometheus.yml — BOE_APP monitoring scrape configuration.
 #
-# Shipped to /srv/dev_stack/BOE_APP/monitor/config/prometheus/ and
+# Shipped to /srv/dev_stack/BOE_APP/monitor_service/config/prometheus/ and
 # mounted read-only into the Prometheus container.
 #
 # WHAT IT CAN AND CANNOT SEE

@@ -2,7 +2,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # ms_rollback.sh — VPS-native rollback entry point for the MONITORING stack.
 #
-# Runs ON THE VPS, in /srv/dev_stack/BOE_APP/monitor.
+# Runs ON THE VPS, in /srv/dev_stack/BOE_APP/monitor_service.
 #
 #     ./ms_rollback.sh --list
 #     ./ms_rollback.sh --latest

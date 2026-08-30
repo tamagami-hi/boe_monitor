@@ -15,7 +15,7 @@ stack/    the deployable stack — a flat mirror of the live VPS directory
 docs/     design, operations and reference documentation
 ```
 
-`stack/` mirrors `/srv/dev_stack/BOE_APP/monitor/` on the VPS exactly,
+`stack/` mirrors `/srv/dev_stack/BOE_APP/monitor_service/` on the VPS exactly,
 including the three `_boe_*.sh` libraries sitting flat beside the deploy scripts.
 That is not an accident of tidiness — `ms_deploy.sh` and `ms_rollback.sh` source
 their siblings from `$HERE`, so rearranging the directory breaks them.
@@ -72,20 +72,23 @@ This stack is **never run from this working copy.** It runs on the VPS, reached 
 `ssh beonedge`, from:
 
 ```
-/srv/dev_stack/BOE_APP/monitor
+/srv/dev_stack/BOE_APP/monitor_service
 ```
 
 `stack/` is what gets shipped into that directory. Nothing here is meant to be
 brought up locally — the compose file binds host ports, mounts `/` read-only for
 `node_exporter` and cAdvisor, and attaches to the application stacks' networks.
 
-First deploy, on the VPS. The directory does not exist yet, so create it:
+The directory already exists on the VPS, but holds only zero-byte placeholders: the
+stack has never actually been deployed. So the first deploy is a genuine first
+deploy, not an upgrade — expect an empty Grafana and an empty metrics store.
+
+Ship `stack/` into it flat — all of it, including the three `_boe_*.sh` libraries,
+which `ms_deploy.sh` and `ms_rollback.sh` source from their own directory. Then:
 
 ```bash
 ssh beonedge
-mkdir -p /srv/dev_stack/BOE_APP/monitor
-# ship stack/ into it, then:
-cd /srv/dev_stack/BOE_APP/monitor
+cd /srv/dev_stack/BOE_APP/monitor_service
 cp .env.example .env && chmod 600 .env
 chmod 600 paths.json    # git cannot store 600; re-apply after shipping
 chmod +x ms_deploy.sh ms_rollback.sh
@@ -93,9 +96,11 @@ $EDITOR .env            # GRAFANA_ADMIN_PASSWORD is required, no default
 ./ms_deploy.sh
 ```
 
-The old `/srv/dev_stack/BOE_APP/monitor_service/` directory holds nothing but
-zero-byte placeholders and can be removed once `boe_app`'s copy of this stack is
-retired. Do not deploy both — see
+There is no ship script in this repository yet — `boe_app`'s `export.sh` is what
+builds and ships stack bundles today, so getting `stack/` onto the VPS is currently
+a manual step. Note also that `boe_app` still carries its own copy of this stack
+targeting the same directory, with the **old, unbindable `GRAFANA_PORT=47430`**.
+Deploy only from here. See
 [`docs/architecture/03-extraction-boundary.md`](docs/architecture/03-extraction-boundary.md).
 
 Then reach Grafana over an SSH tunnel, which is the preferred path:

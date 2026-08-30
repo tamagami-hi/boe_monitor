@@ -8,7 +8,7 @@ Scripts are VPS-native and live beside the stack. In this repository that is
 [`../../stack/`](../../stack); on the VPS it is:
 
 ```
-/srv/dev_stack/BOE_APP/monitor/
+/srv/dev_stack/BOE_APP/monitor_service/
 ```
 
 ## A "version" here is a configuration revision
@@ -30,16 +30,17 @@ nothing to restore beyond configuration.
 
 Everything below runs on the VPS (`ssh beonedge`), never from a working copy.
 
-The stack directory does not exist yet — the only monitoring directory on the VPS
-is the stale `monitor_service/`, which holds zero-byte placeholders. Create the new
-one and ship `stack/` into it:
+The stack directory already exists at `/srv/dev_stack/BOE_APP/monitor_service`, but
+holds only zero-byte placeholders — the stack has never been deployed. Ship `stack/`
+into it first. Ship all of it, flat: `ms_deploy.sh` and `ms_rollback.sh` source their
+three `_boe_*.sh` siblings from `$HERE`, so a partial copy will not run.
 
 ```bash
-mkdir -p /srv/dev_stack/BOE_APP/monitor
-cd /srv/dev_stack/BOE_APP/monitor
+cd /srv/dev_stack/BOE_APP/monitor_service
 cp .env.example .env
 chmod 600 .env
 chmod 600 paths.json   # git cannot store 600; re-apply it after shipping
+chmod +x ms_deploy.sh ms_rollback.sh
 $EDITOR .env      # GRAFANA_ADMIN_PASSWORD is required
 ```
 
@@ -48,10 +49,6 @@ without it. `GRAFANA_PORT` defaults to `47434`, which is free — it was moved o
 `47430` to clear a collision with `boe-payment-service`, so do not set it back.
 The port neighbourhood is tabulated in
 [`../reference/environment.md`](../reference/environment.md).
-
-`ms_deploy.sh` and `ms_rollback.sh` need their three `_boe_*.sh` siblings in the
-same directory; they source them from `$HERE`. Ship the whole of `stack/`, flat,
-not a subset.
 
 ## Deploy
 

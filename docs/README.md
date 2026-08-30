@@ -9,7 +9,7 @@ of the application stacks.
 The stack now lives here, in [`../stack/`](../stack). It was copied byte-for-byte
 out of `boe_app` (`release_manager/stacks/monitor_service/`, commit `cfccf0b`) on
 2026-08-30, and `stack/` is a flat mirror of what lands at
-`/srv/dev_stack/BOE_APP/monitor/` on the VPS.
+`/srv/dev_stack/BOE_APP/monitor_service/` on the VPS.
 
 Two caveats on that:
 
@@ -40,21 +40,20 @@ renaming when the code followed, and no metric history is lost.
 
 ## Changed at extraction
 
-Three things were deliberately not carried over verbatim.
+Two things were deliberately not carried over verbatim. Everything else, including
+`stack/paths.json`, is byte-identical to `boe_app`.
 
 1. **`GRAFANA_PORT` moved from `47430` to `47434`.** 47430 is published by
    `boe-payment-service` in the `boe_landing` stack, so Grafana could not bind it
    and would not have started. Recorded in
    [`reference/environment.md`](reference/environment.md).
-2. **The deploy directory is `/srv/dev_stack/BOE_APP/monitor`**, not
-   `/srv/dev_stack/BOE_APP/monitor_service`. Every path in `stack/paths.json` was
-   repointed. The stack identity (`"stack": "monitor_service"`), the compose
-   filename, the version filename and the lock name were **not** changed — see
-   [`architecture/03-extraction-boundary.md`](architecture/03-extraction-boundary.md).
-3. **The stale coverage claims were corrected** in `stack/MS_GUIDE.md` and in the
+2. **The stale coverage claims were corrected** in `stack/MS_GUIDE.md` and in the
    compose file header, which both still said the backend exposes no `/metrics`
    endpoint and that the application scrape jobs were commented out. Neither was
    true. Recorded in [`known-gaps.md`](known-gaps.md).
+
+The deploy directory is unchanged: `/srv/dev_stack/BOE_APP/monitor_service`. It
+already exists on the VPS and every path in `stack/paths.json` still points at it.
 
 ## Reading order
 

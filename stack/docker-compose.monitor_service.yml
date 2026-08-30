@@ -1,7 +1,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # docker-compose.monitor_service.yml — BeOnEdge MONITORING stack.
 #
-# Runs on the VPS at /srv/dev_stack/BOE_APP/monitor.
+# Runs on the VPS at /srv/dev_stack/BOE_APP/monitor_service.
 # Brought up exclusively by ./ms_deploy.sh.
 #
 # DESIGN NOTES

@@ -2,7 +2,7 @@
 # boe_monitor — what must never be committed.
 #
 # stack/ is a mirror of the live VPS directory
-# /srv/dev_stack/BOE_APP/monitor/, so anything the deploy generates
+# /srv/dev_stack/BOE_APP/monitor_service/, so anything the deploy generates
 # there will appear here if someone rsyncs the wrong way. Those artifacts are
 # deployment state, not source, and several of them hold secrets.
 # ─────────────────────────────────────────────────────────────────────────────

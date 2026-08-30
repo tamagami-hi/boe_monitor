@@ -1,6 +1,6 @@
 # MONITOR_SERVICE — monitoring stack, on-VPS guide
 
-This file lives at `/srv/dev_stack/BOE_APP/monitor/` on the VPS.
+This file lives at `/srv/dev_stack/BOE_APP/monitor_service/` on the VPS.
 
 The monitoring stack is deployed and rolled back **independently** of the two
 application stacks, and must keep running through an application deploy or
@@ -47,7 +47,7 @@ database backups are host-side systemd jobs, not container jobs.
 ## First-time setup
 
 ```bash
-cd /srv/dev_stack/BOE_APP/monitor
+cd /srv/dev_stack/BOE_APP/monitor_service
 cp .env.example .env
 chmod 600 .env
 $EDITOR .env      # GRAFANA_ADMIN_PASSWORD is required
@@ -103,7 +103,7 @@ GRANT pg_monitor TO boe_monitor;
 SQL
 ```
 
-Put the DSN in `monitor/.env`:
+Put the DSN in `monitor_service/.env`:
 
 ```
 PROD_PG_EXPORTER_DSN=postgresql://boe_monitor:CHANGE_ME@postgres:5432/boe_app?sslmode=disable

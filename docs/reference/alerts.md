@@ -124,7 +124,7 @@ the rule.
 
 `config/alertmanager/alertmanager.yml` routes everything to `null-receiver` and
 carries commented email and Telegram examples. Wire a real receiver, point
-`route.receiver` at it, and put any secret in `monitor/.env` rather than
+`route.receiver` at it, and put any secret in `monitor_service/.env` rather than
 in the shipped config.
 
 Until then, treat every alert above as a dashboard indicator, not a notification.

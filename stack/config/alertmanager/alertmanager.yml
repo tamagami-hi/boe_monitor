@@ -6,7 +6,7 @@
 # UI immediately; wire a real receiver when you are ready.
 #
 # Secrets (SMTP password, Telegram token, Slack webhook) must never be written
-# in this shipped file. Keep configured values in monitor/.env and wire
+# in this shipped file. Keep configured values in monitor_service/.env and wire
 # them through Compose or an Alertmanager *_file option before enabling a
 # receiver.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -67,7 +67,7 @@ receivers:
 
   # ── example receivers — configure one, then point `route.receiver` at it ───
   #
-  # Email. Wire a secret from monitor/.env before enabling this receiver:
+  # Email. Wire a secret from monitor_service/.env before enabling this receiver:
   #
   # - name: email
   #   email_configs:

@@ -2,9 +2,9 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # ms_deploy.sh — VPS-native deploy entry point for the MONITORING stack.
 #
-# Runs ON THE VPS, in /srv/dev_stack/BOE_APP/monitor.
+# Runs ON THE VPS, in /srv/dev_stack/BOE_APP/monitor_service.
 #
-#     cd /srv/dev_stack/BOE_APP/monitor && ./ms_deploy.sh
+#     cd /srv/dev_stack/BOE_APP/monitor_service && ./ms_deploy.sh
 #
 # The monitoring stack differs from the two application stacks in one important
 # way: it ships NO image tarballs. Prometheus, Grafana, Alertmanager and the

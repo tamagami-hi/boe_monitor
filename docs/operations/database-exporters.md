@@ -39,7 +39,7 @@ them before adapting this command rather than assuming they match.
 
 ## Wire the DSN
 
-In `monitor/.env`:
+In `monitor_service/.env`:
 
 ```
 PROD_PG_EXPORTER_DSN=postgresql://boe_monitor:CHANGE_ME@postgres:5432/boe_app?sslmode=disable
