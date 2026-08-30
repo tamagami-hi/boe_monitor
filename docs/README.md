@@ -88,6 +88,7 @@ healthy:
 | [`architecture/03-extraction-boundary.md`](architecture/03-extraction-boundary.md) | What belongs to this repository versus `boe_app`, and what still has to move |
 | [`operations/deploy-and-rollback.md`](operations/deploy-and-rollback.md) | Deploying, rolling back, and why a "version" here is a configuration revision |
 | [`operations/database-exporters.md`](operations/database-exporters.md) | Turning on the Postgres exporters and creating the monitoring role |
+| [`operations/boe-app-changes.md`](operations/boe-app-changes.md) | The two one-line changes `boe_app` must make, and why |
 | [`operations/health-checks.md`](operations/health-checks.md) | The commands that answer "is monitoring actually watching anything?" |
 | [`reference/environment.md`](reference/environment.md) | Every environment variable, the port neighbourhood table, and the resolved Grafana port conflict |
 | [`reference/scrape-targets.md`](reference/scrape-targets.md) | All ten scrape jobs and the current state of each |

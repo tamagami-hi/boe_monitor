@@ -66,6 +66,22 @@ services:
       - "127.0.0.1:${PROMETHEUS_PORT}:9090"
     networks:
       - monitor
+      # Attached to the application stacks' internal networks so scrape targets
+      # can be reached by CONTAINER NAME instead of via the docker bridge
+      # gateway. This is not a preference — the bridge-gateway targets could not
+      # connect at all, because every one of those services publishes on
+      # 127.0.0.1 and a container cannot reach host loopback.
+      #
+      # Reaching the backend by name also lands inside the /metrics
+      # private-address allowlist: this container's address on boe_dev_internal is
+      # 172.19.0.x, and 172.19.* is allowed. Verified on the VPS from a container
+      # already on that network — HTTP 200 with real series.
+      #
+      # TRADEOFF, deliberate: these networks are declared `external`, so the
+      # monitoring stack can no longer start when the dev stack is absent. It used
+      # to be able to. That property is traded for actually collecting
+      # application metrics, which is the point of the stack.
+      - dev_internal
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/healthy"]
       interval: 30s
@@ -181,6 +197,12 @@ services:
       - "127.0.0.1:${BLACKBOX_PORT}:9115"
     networks:
       - monitor
+      # Same reason as prometheus: the readiness probes target the backend, which
+      # is only reachable by container name. Keeps `monitor` first so the default
+      # route stays on a network with a gateway — blackbox is the one service here
+      # that needs egress, for the public HTTPS probes. Verify after any change:
+      #   docker exec boe-ms-blackbox wget -qO- -T5 https://app.beonedge.in >/dev/null && echo egress-ok
+      - dev_internal
 
   # ── database metrics ──────────────────────────────────────────────────────
   # Joins the application stacks' internal networks (declared external below) so

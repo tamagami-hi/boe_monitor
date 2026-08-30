@@ -37,62 +37,46 @@ code distribution or authentication-failure counter. So "the API got slow" and
 remaining hole and it needs work in `boe_app`, not here — the emission side is
 theirs.
 
-**No nginx metrics — and not for the documented reason.** Earlier notes, including
-`MS_GUIDE.md`, say the `nginx` target is down "until the `stub_status` block from
-`release_manager/nginx/boe-shared.conf` is installed on the host". **It is already
-installed** — it is live on the VPS at `/etc/nginx/conf.d/boe-shared.conf:132`.
+**RESOLVED for the application targets — nginx still pending.** The stack shipped
+with every host-side scrape target written as `172.17.0.1:<port>`, the docker
+bridge gateway, while every one of those services publishes on `127.0.0.1`.
+Containers cannot reach host loopback, so four of ten targets could never connect.
+Verified from a container on the VPS: the `172.17.0.1` form times out.
 
-The real cause is the bind address. `stub_status` listens on `127.0.0.1:8080`,
-while Prometheus targets `172.17.0.1:8080`. A container cannot reach the host's
-loopback interface, so the scrape gets connection refused. Confirmed with
-`ss -ltn` on the VPS: the only listener is `127.0.0.1:8080`, nothing on `0.0.0.0`
-or `172.17.0.1`.
+Fixed on 2026-08-30 by attaching Prometheus and the blackbox exporter to
+`boe_dev_internal` and scraping by container name instead:
 
-Its own `allow 172.16.0.0/12` shows containers were the intended caller, so the
-intent was right and only the bind address is wrong. This is one instance of a
-broader problem — see below.
-
-**The loopback/bridge-gateway mismatch: five of ten scrape targets cannot
-connect.** This is the largest concrete defect in the stack and it has a single
-root cause. Everything the monitoring stack scrapes on the host is published to
-`127.0.0.1`, but every one of those targets is written as `172.17.0.1`, the docker
-bridge gateway. Containers cannot reach host loopback, so all of them fail:
-
-| Target | Written as | Actually listening on |
+| Target | Was | Now |
 | --- | --- | --- |
-| `nginx` | `172.17.0.1:8080` | `127.0.0.1:8080` |
-| `boe_backend_prod` | `172.17.0.1:47413` | not running at all |
-| `boe_backend_dev` | `172.17.0.1:47423` | `127.0.0.1:47423` |
-| `blackbox_health` prod | `172.17.0.1:47413/health/ready` | not running at all |
-| `blackbox_health` dev | `172.17.0.1:47423/health/ready` | `127.0.0.1:47423` |
+| `boe_backend_dev` | `172.17.0.1:47423` | `boe-dev-backend:47423` |
+| `boe_backend_prod` | `172.17.0.1:47413` | `boe-prod-backend:47413` |
+| `blackbox_health` dev | `172.17.0.1:47423/health/ready` | `boe-dev-backend:47423/health/ready` |
+| `blackbox_health` prod | `172.17.0.1:47413/health/ready` | `boe-prod-backend:47413/health/ready` |
 
-Verified 2026-08-30 with `ss -ltn`: the only 474xx listeners are
-`127.0.0.1:47410`, `:47421`, `:47422`, `:47423` and `:47430`. Nothing on `0.0.0.0`
-or on the bridge gateway.
+Proven before the change was written, from a container already on that network:
+`http://boe-dev-backend:47423/metrics` returns `200` with real series, and
+`/health/ready` returns `200` with `{"status":"ready","checks":{"database":true,…}}`.
+Reaching the container directly also lands inside the `/metrics` allowlist — the
+source address is `172.19.0.x` and `172.19.*` is permitted.
 
-What survives: `prometheus`, `node`, `cadvisor` and `blackbox_https`, because none
-of them cross the host boundary that way — cAdvisor and node_exporter read mounted
-filesystems, and the HTTPS probes go out to public DNS names.
+Two consequences to accept:
 
-The consequence is worth stating plainly, because it is not obvious from a green
-`docker ps`: the stack would come up healthy and show container and host metrics,
-while every application-level signal is missing. `WorkerPassStale` — the highest
-value alert in the set, and the only thing that would tell you payment
-reconciliation has stopped — depends on a scrape that cannot connect.
+- **The stack no longer starts without the dev stack**, because `boe_dev_internal`
+  is `external`. Traded deliberately; see
+  [`architecture/01-stack-and-components.md`](architecture/01-stack-and-components.md).
+- **Prod will need its subnet checked.** `boe_prod_internal` does not exist, docker
+  assigns subnets in creation order, and `172.19`–`172.22` are taken — so it will
+  likely land on `172.23+`, outside the allowlist, and be refused with `403`. Pin
+  the subnet or widen the allowlist before prod deploys. See
+  [`operations/boe-app-changes.md`](operations/boe-app-changes.md).
 
-Fix options, both needing a decision:
-
-1. **Attach Prometheus to the application networks** and scrape `backend:<port>` by
-   service name. Both networks are already declared `external` in the compose file.
-   For dev this works today: `boe_dev_internal` is `172.19.0.0/16` and `172.19.*`
-   is inside the backend's private-address allowlist. For prod it needs checking
-   first — `boe_prod_internal` does not exist yet, docker assigns subnets in
-   creation order, and the neighbours are already at 172.20, 172.21 and 172.22, so
-   it could land outside the allowlist and be rejected. Pin the subnet or widen the
-   allowlist. Note `ProductionBackendNotReady` matches `instance=~".*47413.*"` and
-   would need updating too.
-2. **Republish the host ports** on the bridge gateway as well as loopback. Simpler,
-   but it widens exposure and is a `boe_app` change.
+**Still open: nginx metrics.** `stub_status` is installed and live at
+`/etc/nginx/conf.d/boe-shared.conf:132`, so the old claim that it needs installing
+is wrong — but it binds `127.0.0.1:8080`. This one cannot be fixed by scraping a
+container name, because nginx runs on the host. It needs one line in `boe_app`:
+`listen 172.17.0.1:8080;`. Its own `allow 172.16.0.0/12` shows containers were the
+intended caller all along. Exact patch in
+[`operations/boe-app-changes.md`](operations/boe-app-changes.md).
 
 **No database metrics.** Both Postgres exporters are behind compose profiles and
 not enabled, so `PostgresDown`, `PostgresConnectionsHigh` and `PostgresDeadlocks`

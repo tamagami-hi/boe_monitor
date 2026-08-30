@@ -14,20 +14,17 @@ curl -s http://127.0.0.1:47431/api/v1/targets \
 This is the single most useful command in this document. Anything `down` is a
 blind spot, and `lastError` usually says why.
 
-Expected `down` targets on a first deploy. Only the first row is "not a fault" in
-any satisfying sense; the rest are known defects with the fix recorded:
+Expected `down` targets on a first deploy:
 
 | Target | Why | Fault? |
 | --- | --- | --- |
 | `postgres_prod`, `postgres_dev` | Exporter profiles not enabled — see [`database-exporters.md`](database-exporters.md) | No, by design |
-| `nginx` | `stub_status` is installed but binds `127.0.0.1:8080`, which a container cannot reach | **Yes** — see [`../known-gaps.md`](../known-gaps.md) |
-| `boe_backend_dev` | Backend publishes `127.0.0.1:47423`, target is `172.17.0.1:47423` | **Yes** — same root cause |
 | `boe_backend_prod`, prod readiness probe | Prod stack is not deployed at all | No, nothing to scrape |
-| `blackbox_health` dev | Same loopback mismatch as `boe_backend_dev` | **Yes** — same root cause |
+| `nginx` | `stub_status` is installed but binds `127.0.0.1:8080`, which a container cannot reach | **Yes** — one line in `boe_app`, see [`boe-app-changes.md`](boe-app-changes.md) |
 
-So on a clean first deploy expect four healthy targets — `prometheus`, `node`,
-`cadvisor`, `blackbox_https` — and six down. That is the honest baseline; anything
-better means someone has fixed the loopback mismatch.
+Everything else should be `up`, including `boe_backend_dev` and the dev readiness
+probe. If either of those is down, the container-name scrape path has regressed —
+check that Prometheus is still attached to `boe_dev_internal`.
 
 ## Grafana through the proxy
 
@@ -92,41 +89,35 @@ No restart, no gap in metric history.
 
 ## Confirming application metrics are reachable
 
-**These two scrapes currently cannot connect at all.** The targets are written as
-`172.17.0.1:47413` and `172.17.0.1:47423`, but both backends publish
-`127.0.0.1:<port>` — loopback only — so there is nothing listening on the bridge
-gateway. Expect `boe_backend_prod` and `boe_backend_dev` to show `down` with a
-connection-refused `lastError`. See [`../known-gaps.md`](../known-gaps.md) for the
-fix.
-
-Check what the host is actually listening on:
+The two backend jobs scrape by **container name** over `boe_dev_internal`, not via
+the docker bridge gateway. Confirm the path works:
 
 ```bash
-ss -ltn | grep -E '474[0-9][0-9]|:8080'
-# every line should show 127.0.0.1 — that is the problem, not a typo
+docker exec boe-ms-prometheus wget -qO- -T5 http://boe-dev-backend:47423/metrics | head -5
 ```
 
-Testing the endpoint by hand needs care, because the address you call from decides
-the answer. From the VPS shell, loopback **is** in the allowlist
-(`backend_controller/src/runtime/metrics.ts:53`), so this should return `200`:
+Expect `# HELP boe_worker_...` lines. Two failure modes to tell apart:
+
+- **timeout / bad address** — Prometheus is not attached to `boe_dev_internal`, or
+  the dev stack is down. Check `docker inspect boe-ms-prometheus` for the network.
+- **`403` with `# metrics endpoint is only available from internal addresses`** —
+  the source address is outside the backend's allowlist
+  (`backend_controller/src/runtime/metrics.ts:50-58`: `127.0.0.1`,
+  `172.17`–`172.19`, `10.*`, `192.168.*`). On `boe_dev_internal` the address is
+  `172.19.0.x`, which passes. If prod is involved, its network is the likely
+  culprit — see [`boe-app-changes.md`](boe-app-changes.md).
+
+Note that an earlier revision of this document said a `403` from
+`curl 127.0.0.1:47423/metrics` on the VPS was expected and proved the gate worked.
+That was wrong — loopback is explicitly allowed — and it mattered, because it made
+a broken scrape path look like correct behaviour.
+
+Verify blackbox still has egress, since it is now multi-homed and the public HTTPS
+probes depend on it:
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:47423/metrics
-# 200 expected
+docker exec boe-ms-blackbox wget -qO- -T5 https://app.beonedge.in >/dev/null && echo egress-ok
 ```
-
-If it returns `403`, the request is not arriving from the address you think — the
-allowlist covers `127.0.0.1`, `172.17`–`172.19`, `10.*` and `192.168.*`, and the
-dev stack also has gateways on `172.20` and `172.22` which are *not* covered. Read
-the body; it says which case you hit:
-
-```bash
-curl -s http://127.0.0.1:47423/metrics | head -1
-```
-
-Earlier revisions of this document said a `403` here was expected and proved the
-gate worked. That was wrong, and it mattered: it made a broken scrape path look
-like correct behaviour.
 
 The target-health command above remains the only check that reflects what
 Prometheus actually experiences.

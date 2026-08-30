@@ -9,28 +9,46 @@ Ten jobs. Source:
 | `node` | `node_exporter` over `monitor` | up |
 | `cadvisor` | `cadvisor` over `monitor` | up |
 | `blackbox_https` | 4 external HTTPS + TLS probes | up |
-| `nginx` | `172.17.0.1:8080/nginx_status` | **broken** — cannot connect |
-| `blackbox_health` | 2 readiness probes | **broken** — cannot connect |
-| `boe_backend_prod` | `172.17.0.1:47413/metrics` | **broken** — cannot connect, and prod is not deployed |
-| `boe_backend_dev` | `172.17.0.1:47423/metrics` | **broken** — cannot connect |
+| `boe_backend_dev` | `boe-dev-backend:47423/metrics` | up — fixed 2026-08-30 |
+| `blackbox_health` dev | `boe-dev-backend:47423/health/ready` | up — fixed 2026-08-30 |
+| `boe_backend_prod` | `boe-prod-backend:47413/metrics` | down — prod not deployed |
+| `blackbox_health` prod | `boe-prod-backend:47413/health/ready` | down — prod not deployed |
+| `nginx` | `172.17.0.1:8080/nginx_status` | **down** — needs one line in `boe_app` |
 | `postgres_prod` | `postgres_exporter_prod` | down until profile `with-prod-db` is enabled |
 | `postgres_dev` | `postgres_exporter_dev` | down until profile `with-dev-db` is enabled |
 
-Four up, six down, and four of those six are defects rather than deliberate. The
-loopback/bridge-gateway mismatch behind all four is documented in
-[`../known-gaps.md`](../known-gaps.md) — it is one root cause, one fix.
+Six up once deployed. The prod and `postgres_*` rows are down because what they
+watch does not exist yet, which is not a fault. `nginx` is a real defect with a
+known one-line fix — see
+[`../operations/boe-app-changes.md`](../operations/boe-app-changes.md).
 
 Confirm against reality with the target-health command in
 [`../operations/health-checks.md`](../operations/health-checks.md).
 
-## The loopback mismatch, in one line
+## Why targets are container names, not `172.17.0.1`
 
-Every target written as `172.17.0.1:<port>` is dialling the docker bridge gateway,
-but every one of those services publishes on `127.0.0.1:<port>`. Containers cannot
-reach the host's loopback interface, so the connection is refused before anything
-application-level is consulted. Verified with `ss -ltn` on the VPS: the only
-listeners are `127.0.0.1:47410`, `:47421`, `:47422`, `:47423`, `:47430` and
-`:8080`; nothing on `0.0.0.0` or `172.17.0.1`.
+The stack originally wrote every host-side target as `172.17.0.1:<port>`, the
+docker bridge gateway. That could never work: those services publish
+`127.0.0.1:<port>`, and a container cannot reach the host's loopback interface.
+Verified from a container on the VPS — the `172.17.0.1` form times out.
+
+Scraping the container directly fixes it twice over: it reaches a port that is
+actually listening, and the source address becomes `172.19.0.x` on
+`boe_dev_internal`, which is inside the `/metrics` private-address allowlist. All
+three of these were confirmed on the VPS before the change was written:
+
+```
+http://boe-dev-backend:47423/metrics      → 200, real boe_worker_* series
+http://boe-dev-backend:47423/health/ready → 200, {"status":"ready",…}
+http://172.17.0.1:47423/metrics           → timeout
+```
+
+The cost: Prometheus and the blackbox exporter now attach to `boe_dev_internal`,
+which is `external`, so this stack will not start unless the dev stack is up. A
+deliberate trade — standalone boot for the metrics the stack exists to collect.
+
+`nginx` is the one target that cannot be fixed this way, because nginx runs on the
+host and has no container name to reach it by.
 
 ## The two application-metrics jobs
 

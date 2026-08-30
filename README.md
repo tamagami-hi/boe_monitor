@@ -162,23 +162,24 @@ configuration. More in
 
 Worth knowing before trusting any of this:
 
-- **Five of ten scrape targets cannot connect.** Everything the stack scrapes on
-  the host publishes to `127.0.0.1`, but the targets dial `172.17.0.1`, the docker
-  bridge gateway. Containers cannot reach host loopback. This takes out `nginx`,
-  both backend `/metrics` jobs and both readiness probes — every application-level
-  signal — while the stack itself reports healthy. Largest concrete defect; one
-  root cause, one fix. See [`docs/known-gaps.md`](docs/known-gaps.md).
+- **`nginx` metrics need one line in `boe_app`.** `stub_status` is installed and
+  live, but binds `127.0.0.1:8080`, which no container can reach. Unlike the backend
+  jobs this cannot be fixed here, because nginx runs on the host. Exact patch in
+  [`docs/operations/boe-app-changes.md`](docs/operations/boe-app-changes.md).
+- **This stack no longer starts without the dev stack.** Prometheus and blackbox
+  attach to `boe_dev_internal`, which is `external`. Deliberate trade — it is what
+  makes application metrics reachable at all.
 - **Nothing is delivered anywhere.** Alertmanager routes to a null receiver, so
   all 21 alerts fire into a void. Cheapest gap to close.
 - **No dashboards ship.** A fresh Grafana starts empty, and because
   `allowUiUpdates: false`, a dashboard built in the browser and never exported is
   lost on the next deploy.
-- **No HTTP-level application metrics.** Even once the scrape path is fixed, the
-  backend exposes operational telemetry only — worker liveness, queue backlog,
-  mandate staleness. No request rate, latency or auth-failure series. Closing that
-  needs work in `boe_app`.
+- **No HTTP-level application metrics.** The backend exposes operational telemetry
+  only — worker liveness, queue backlog, mandate staleness. No request rate,
+  latency or auth-failure series. Closing that needs work in `boe_app`.
 - **`prod_release` is not deployed** — no `boe_prod_internal` network, no prod
-  containers. Every prod-targeted job and alert is inert.
+  containers. Every prod-targeted job and alert is inert. Its subnet will need
+  checking against the `/metrics` allowlist before it deploys.
 - **The `boe_app` copy has not been deleted**, and it targets the same directory
   with the old unbindable `GRAFANA_PORT=47430`. Deploy only from here. Sequenced in
   [`docs/architecture/03-extraction-boundary.md`](docs/architecture/03-extraction-boundary.md).

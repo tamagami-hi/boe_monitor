@@ -17,10 +17,21 @@ Source: [`../../stack/docker-compose.monitor_service.yml`](../../stack/docker-co
 | `postgres_exporter_prod` | internal, profile `with-prod-db` | Production database internals. |
 | `postgres_exporter_dev` | internal, profile `with-dev-db` | Development database internals. |
 
-The two Postgres exporters sit behind compose profiles so the monitoring stack can
-start before the application stacks exist. They attach to an application stack's
-internal network, so enabling them before that network exists fails. See
-[`../operations/database-exporters.md`](../operations/database-exporters.md).
+The two Postgres exporters sit behind compose profiles so they can be enabled
+independently of the rest.
+
+**The monitoring stack can no longer start without the dev stack.** Prometheus and
+the blackbox exporter attach to `boe_dev_internal`, which is declared `external`,
+so `docker compose up` fails if that network does not exist. This is a deliberate
+change from the original design, which could boot standalone.
+
+The reason: the previous design reached application targets through the docker
+bridge gateway, and that could never work — the backends publish on `127.0.0.1`
+and a container cannot reach host loopback. Reaching them by container name is what
+makes application metrics possible at all, and it also puts the source address
+inside the backend's `/metrics` allowlist. Standalone boot was traded for
+collecting the metrics the stack exists to collect. See
+[`../reference/scrape-targets.md`](../reference/scrape-targets.md).
 
 ## Networks
 
@@ -30,10 +41,15 @@ prod_internal  boe_prod_internal                             external
 dev_internal   boe_dev_internal                              external
 ```
 
-The two application networks are declared `external` rather than created here.
-That is what lets the monitoring stack boot when the application stacks are
-absent — compose would otherwise create empty networks and the exporters would
-attach to nothing.
+The two application networks are declared `external` rather than created here,
+because the application stacks own them. Prometheus and the blackbox exporter
+attach to `dev_internal` so they can reach application targets by container name;
+the Postgres exporters attach to whichever they monitor.
+
+That dependency direction is correct — monitoring depends on the thing it watches —
+but it does mean `boe_dev_internal` must exist before this stack will start. See
+[`../operations/database-exporters.md`](../operations/database-exporters.md) for the
+profile-gated exporters, which additionally need `boe_prod_internal`.
 
 ## Volumes
 
