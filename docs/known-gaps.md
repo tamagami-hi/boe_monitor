@@ -70,13 +70,42 @@ Two consequences to accept:
   the subnet or widen the allowlist before prod deploys. See
   [`operations/boe-app-changes.md`](operations/boe-app-changes.md).
 
-**Still open: nginx metrics.** `stub_status` is installed and live at
-`/etc/nginx/conf.d/boe-shared.conf:132`, so the old claim that it needs installing
-is wrong — but it binds `127.0.0.1:8080`. This one cannot be fixed by scraping a
-container name, because nginx runs on the host. It needs one line in `boe_app`:
-`listen 172.17.0.1:8080;`. Its own `allow 172.16.0.0/12` shows containers were the
-intended caller all along. Exact patch in
-[`operations/boe-app-changes.md`](operations/boe-app-changes.md).
+**Still open: nginx metrics — two separate blockers, neither in this repo.** The
+`boe_app` fix landed correctly: `172.17.0.1:8080` now listens, verified with
+`ss -ltn`, and `listen 172.17.0.1:8080;` is in the installed
+`/etc/nginx/conf.d/boe-shared.conf`. It was necessary but not sufficient.
+
+**Blocker 1 — the host firewall drops all container-to-host traffic.** From the
+Prometheus container, *every* host address and port times out: `172.17.0.1:8080`,
+`172.17.0.1:80`, its own gateway `172.26.0.1:80`, and the host's Tailscale address.
+This is a blanket block, not something specific to port 8080 or to the bridge.
+
+That also retrospectively confirms the container-name approach was the only path
+available for the backend metrics — no bind-address change on the host could ever
+have worked while this block exists.
+
+**Blocker 2 — nginx sees an unexpected client address.** Even from the host,
+`curl http://172.17.0.1:8080/nginx_status` returns `403`, while
+`127.0.0.1:8080` returns `200`. The error log says why:
+
+```
+access forbidden by rule, client: 192.168.1.2, server: _, host: "172.17.0.1:8080"
+```
+
+nginx saw `192.168.1.2` — the VPS's LAN address — not `172.17.0.1`, even though
+`ip route get 172.17.0.1` reports `src 172.17.0.1`. Something is rewriting the
+source on the way in, so the `allow 172.16.0.0/12` rule never matches. Not
+diagnosed further; it needs `iptables -t nat -L` with root.
+
+So the `nginx` job needs a firewall rule allowing docker subnets to reach the host
+on `8080`, and then blocker 2 re-checked from a container, where the source should
+be `172.26.0.x` and legitimately in range. Until both are resolved there is no
+visibility into request volume, connection counts or nginx-level errors.
+
+It is worth asking whether that is worth a firewall change. The edge already has
+external HTTPS and TLS-expiry probes; what is missing is request-rate and
+connection-count detail. Dropping the job is a defensible alternative to widening
+the firewall — see [`operations/boe-app-changes.md`](operations/boe-app-changes.md).
 
 **No database metrics.** Both Postgres exporters are behind compose profiles and
 not enabled, so `PostgresDown`, `PostgresConnectionsHigh` and `PostgresDeadlocks`

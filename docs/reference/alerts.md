@@ -116,9 +116,18 @@ read against the current idle interval.
 | `MandateCollectionStale` | warning | `boe_mandate_collection_stale_count` |
 | `MandateCancelEscalation` | warning | `boe_mandate_cancel_reconciliation_required_count` |
 
-AutoPay is currently disabled in the deployed dev stack
+**Correction: AutoPay is enabled, not disabled.** This section previously said
+"AutoPay is currently disabled in the deployed dev stack
 (`PHONEPE_AUTOPAY_ENABLED=false`), so these should stay quiet. If one fires while
-AutoPay is off, that is itself the finding.
+AutoPay is off, that is itself the finding." Checked on the VPS on 2026-08-30:
+`PHONEPE_AUTOPAY_ENABLED=true` in `dev_release/.env`. AutoPay is live in dev, so
+these three alerts are load-bearing rather than expected-quiet.
+
+**`MandateSetupStale` fired on the first deploy, and it is a true positive.**
+`boe_mandate_setup_stale_count` is `1` — one mandate setup attempt has not been
+reconciled inside the 24-hour window the backend uses. The other two counts are
+`0`. This is a real application condition in the dev stack, not a monitoring
+artefact, and it is the first thing this stack found.
 
 ## Meta
 
