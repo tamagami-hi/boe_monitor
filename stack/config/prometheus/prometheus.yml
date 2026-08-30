@@ -100,17 +100,23 @@ scrape_configs:
           # application on separate infrastructure (AWS) and is not this stack's
           # to monitor. It only posts signups to /api/newuser.
           #
-          # Grafana is intentionally absent too. It is served at
-          # https://beonedge-vps.tail4ea2bc.ts.net/grafana/ behind an nginx guard
-          # that allows only the Tailscale CGNAT range, and this exporter's
-          # container address is not in that range — it would probe a permanent
-          # 403. Worse, the http_2xx module below counts 403 as success, so the
-          # target would read "up" while proving nothing. Grafana's own
-          # healthcheck in the compose file covers liveness instead.
+          # admin.beonedge.in and dev-admin.beonedge.in are absent because THEY DO
+          # NOT EXIST AND ARE NOT MEANT TO. boe_app's admin.tailscale.conf states
+          # it plainly: "There is no public admin domain — no admin.beonedge.in, no
+          # dev-admin.beonedge.in — so this vhost is the single browser door to the
+          # console." Confirmed on the VPS: both have no DNS record at all.
+          #
+          # They were in this list originally, and the cost was not theoretical:
+          # ProductionEndpointDown fired CRITICAL, permanently, on a hostname that
+          # will never resolve. A critical alert that can never clear is how a team
+          # learns to ignore critical alerts.
+          #
+          # The admin console lives on the tailnet MagicDNS name. It is not probed
+          # either: the vhost allows only the Tailscale CGNAT range, so this
+          # exporter would get a permanent 403 — and http_2xx counts 403 as
+          # success, so the probe would report healthy while proving nothing.
           - https://app.beonedge.in
-          - https://admin.beonedge.in
           - https://dev-app.beonedge.in
-          - https://dev-admin.beonedge.in
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

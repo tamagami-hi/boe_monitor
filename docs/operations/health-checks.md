@@ -14,6 +14,21 @@ curl -s http://127.0.0.1:47431/api/v1/targets \
 This is the single most useful command in this document. Anything `down` is a
 blind spot, and `lastError` usually says why.
 
+**It is not sufficient on its own for the two blackbox jobs.** For those, the
+scrape target is the blackbox exporter, not the thing being probed — so `up` only
+means "Prometheus reached the exporter". A failing probe still reports `up`.
+Observed on the first deploy: `blackbox_health` showed `up` for
+`boe-prod-backend:47413` while the probe was failing, because prod is not deployed.
+
+Always pair it with `probe_success`:
+
+```bash
+curl -s 'http://127.0.0.1:47431/api/v1/query?query=probe_success' \
+  | jq -r '.data.result[] | "\(.value[1])\t\(.metric.instance)"' | sort -r
+```
+
+`1` is a passing probe, `0` a failing one.
+
 Expected `down` targets on a first deploy:
 
 | Target | Why | Fault? |

@@ -26,6 +26,17 @@ this document.
 
 Production is critical, development is a warning. Correct asymmetry.
 
+**Both endpoint rules were narrowed on 2026-08-30.** They originally matched
+`https://(app|admin).beonedge.in` and `https://dev-(app|admin).beonedge.in`, but
+`admin.beonedge.in` and `dev-admin.beonedge.in` have no DNS record and are not
+meant to — `boe_app`'s `admin.tailscale.conf` states there is no public admin
+domain, the console lives only on the tailnet MagicDNS name.
+
+The effect on the first deploy was immediate: `ProductionEndpointDown` fired
+**critical, permanently**, on a hostname that can never resolve. A critical alert
+with no possible resolution is how a team learns to ignore critical alerts, so the
+regexes now match only the hosts that exist.
+
 ## Certificates
 
 | Alert | Severity | Depends on |

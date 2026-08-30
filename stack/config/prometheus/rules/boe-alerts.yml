@@ -12,8 +12,11 @@ groups:
   # ── availability ──────────────────────────────────────────────────────────
   - name: boe-availability
     rules:
+      # Only app.beonedge.in. admin.beonedge.in is NOT matched because it does not
+      # exist and never will — see the note in prometheus.yml. Matching it here
+      # made this rule fire critical, permanently, with no possible resolution.
       - alert: ProductionEndpointDown
-        expr: probe_success{instance=~"https://(app|admin)\\.beonedge\\.in"} == 0
+        expr: probe_success{instance="https://app.beonedge.in"} == 0
         for: 3m
         labels:
           severity: critical
@@ -32,8 +35,9 @@ groups:
           summary: "Production backend readiness failing"
           description: "/health/ready is not returning 200. The database dependency is the usual cause."
 
+      # dev-admin.beonedge.in is NOT matched — no DNS record, by design.
       - alert: DevelopmentEndpointDown
-        expr: probe_success{instance=~"https://dev-(app|admin)\\.beonedge\\.in"} == 0
+        expr: probe_success{instance="https://dev-app.beonedge.in"} == 0
         for: 15m
         labels:
           severity: warning
