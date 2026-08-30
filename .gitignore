@@ -1,0 +1,51 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# boe_monitor — what must never be committed.
+#
+# stack/ is a mirror of the live VPS directory
+# /srv/dev_stack/BOE_APP/monitor/, so anything the deploy generates
+# there will appear here if someone rsyncs the wrong way. Those artifacts are
+# deployment state, not source, and several of them hold secrets.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── live secrets ────────────────────────────────────────────────────────────
+# A real .env must only ever exist on the VPS. It holds GRAFANA_ADMIN_PASSWORD
+# and both Postgres exporter DSNs.
+stack/.env
+stack/.env.*
+!stack/.env.example
+
+# ── deploy-generated state ──────────────────────────────────────────────────
+# Written on the VPS by ms_deploy.sh / ms_rollback.sh. Not source.
+#
+# stack/paths.json is generated but tracked ON PURPOSE: it is the path contract,
+# and a committed copy is what proves this repository and the VPS agree on where
+# things live. It is mode 600 and contains no secrets.
+stack/manifest.json
+stack/monitor_service-version.json
+stack/checksums.sha256
+stack/images/
+stack/ms_apk/
+
+# ── never, anywhere ─────────────────────────────────────────────────────────
+# Archives and database dumps. This stack owns no database, but the backup
+# directories it is documented against do.
+*.tar.gz
+*.tgz
+*.dump
+*.sql
+*.sql.gz
+
+# Credentials and keys of any kind.
+*.pem
+*.key
+*.keystore
+*.jks
+*_rsa
+*_ed25519
+
+# ── editor and OS noise ─────────────────────────────────────────────────────
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/

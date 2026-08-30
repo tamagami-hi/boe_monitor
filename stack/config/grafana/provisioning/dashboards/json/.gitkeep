@@ -1,0 +1,15 @@
+# This directory is intentionally tracked while empty.
+#
+# The Grafana dashboard provider defined in ../boe.yml reads dashboard JSON from
+# this path (mounted at /etc/grafana/provisioning/dashboards/json). No dashboards
+# ship yet, so a fresh Grafana starts empty — that is a known gap, recorded in
+# docs/known-gaps.md.
+#
+# It is also a trap. boe.yml sets allowUiUpdates: false, so the files here are the
+# source of truth. A dashboard built in the Grafana UI and never exported to this
+# directory is silently lost on the next deploy, because every deploy re-ships
+# config/ read-only.
+#
+# So: build dashboards in the UI if you like, then export them to JSON, commit
+# them here, and redeploy. Only files ending in .json are read by Grafana; this
+# file is ignored by it.

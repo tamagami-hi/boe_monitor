@@ -1,0 +1,155 @@
+# boe_monitor
+
+The BeOnEdge monitoring stack: Prometheus, Grafana, Alertmanager and five
+exporters, deployed and rolled back independently of the application stacks.
+
+`boe_app` **emits** telemetry. This repository **collects, stores, visualises and
+alerts on** it. A `/metrics` endpoint is emission and stays in the backend; a
+scrape job that reads it is collection and lives here. That boundary is set out in
+[`docs/architecture/03-extraction-boundary.md`](docs/architecture/03-extraction-boundary.md).
+
+## Layout
+
+```
+stack/    the deployable stack — a flat mirror of the live VPS directory
+docs/     design, operations and reference documentation
+```
+
+`stack/` mirrors `/srv/dev_stack/BOE_APP/monitor/` on the VPS exactly,
+including the three `_boe_*.sh` libraries sitting flat beside the deploy scripts.
+That is not an accident of tidiness — `ms_deploy.sh` and `ms_rollback.sh` source
+their siblings from `$HERE`, so rearranging the directory breaks them.
+
+```
+stack/
+├── docker-compose.monitor_service.yml   eight services, upstream images only
+├── .env.example                         the environment contract
+├── paths.json                           path contract (mode 600, tracked)
+├── ms_deploy.sh  ms_rollback.sh         VPS-native deploy and rollback
+├── MS_GUIDE.md                          the on-VPS operator guide
+├── _boe_lib.sh  _boe_deploy.sh  _boe_rollback.sh    vendored from boe_app
+└── config/
+    ├── prometheus/prometheus.yml         10 scrape jobs
+    ├── prometheus/rules/boe-alerts.yml   21 alert rules in 9 groups
+    ├── alertmanager/alertmanager.yml     routing (ships a null receiver)
+    ├── blackbox/blackbox.yml             probe modules
+    └── grafana/provisioning/             datasources + dashboard providers
+```
+
+## The eight services
+
+| Service | Exposure | Purpose |
+| --- | --- | --- |
+| `grafana` | `127.0.0.1:47434` | Dashboards. The only service intended to be publicly proxied. |
+| `prometheus` | `127.0.0.1:47431` | Metrics store and rule evaluation. Loopback debugging only. |
+| `alertmanager` | `127.0.0.1:47432` | Alert routing. Loopback only. |
+| `blackbox_exporter` | `127.0.0.1:47433` | External HTTPS, TLS-expiry and readiness probes. |
+| `node_exporter` | internal | Host CPU, memory, disk, network. |
+| `cadvisor` | internal | Per-container CPU, memory, restart counts. |
+| `postgres_exporter_prod` | internal, profile `with-prod-db` | Production database internals. |
+| `postgres_exporter_dev` | internal, profile `with-dev-db` | Development database internals. |
+
+Every published port binds `127.0.0.1`, never `0.0.0.0`. Grafana is the only one
+that may ever be proxied; Prometheus in particular is an unauthenticated read
+model of the whole estate and must never be publicly reachable.
+
+`/var/run/docker.sock` is **not** mounted into any container and must not be —
+mounting it grants that container root on the host.
+
+## Grafana is on 47434, not 47430
+
+This is the one behavioural change made when the stack was extracted. `47430` is
+published by `boe-payment-service` in the `boe_landing` stack, so Grafana could
+not bind its old default and would not have started — while the rest of the stack
+came up fine, leaving Prometheus collecting with no way to look at it.
+
+Do not move it back. Full history and the 474xx port neighbourhood table are in
+[`docs/reference/environment.md`](docs/reference/environment.md).
+
+## Deploying
+
+This stack is **never run from this working copy.** It runs on the VPS, reached as
+`ssh beonedge`, from:
+
+```
+/srv/dev_stack/BOE_APP/monitor
+```
+
+`stack/` is what gets shipped into that directory. Nothing here is meant to be
+brought up locally — the compose file binds host ports, mounts `/` read-only for
+`node_exporter` and cAdvisor, and attaches to the application stacks' networks.
+
+First deploy, on the VPS. The directory does not exist yet, so create it:
+
+```bash
+ssh beonedge
+mkdir -p /srv/dev_stack/BOE_APP/monitor
+# ship stack/ into it, then:
+cd /srv/dev_stack/BOE_APP/monitor
+cp .env.example .env && chmod 600 .env
+chmod 600 paths.json    # git cannot store 600; re-apply after shipping
+chmod +x ms_deploy.sh ms_rollback.sh
+$EDITOR .env            # GRAFANA_ADMIN_PASSWORD is required, no default
+./ms_deploy.sh
+```
+
+The old `/srv/dev_stack/BOE_APP/monitor_service/` directory holds nothing but
+zero-byte placeholders and can be removed once `boe_app`'s copy of this stack is
+retired. Do not deploy both — see
+[`docs/architecture/03-extraction-boundary.md`](docs/architecture/03-extraction-boundary.md).
+
+Then reach Grafana over an SSH tunnel, which is the preferred path:
+
+```bash
+ssh -L 3000:127.0.0.1:47434 beonedge
+# then open http://localhost:3000
+```
+
+A "version" here is a **configuration revision**, not an image tag — every service
+is a pinned upstream image, so deploy pulls rather than loading tarballs, and
+rollback restores the previous compose file and `config/` tree. Full procedure in
+[`docs/operations/deploy-and-rollback.md`](docs/operations/deploy-and-rollback.md).
+
+Everything in `config/` is mounted read-only and re-shipped by every deploy. Edit
+it **here**, never on the VPS; an on-VPS edit is silently overwritten by the next
+deploy.
+
+## The one check worth running
+
+After any deploy, the question is not "is Grafana up" but "what is monitoring
+blind to":
+
+```bash
+curl -s http://127.0.0.1:47431/api/v1/targets \
+  | jq -r '.data.activeTargets[] | "\(.health)\t\(.labels.job)\t\(.lastError // "")"'
+```
+
+`nginx`, `postgres_prod` and `postgres_dev` are expected `down` in the shipped
+configuration. More in
+[`docs/operations/health-checks.md`](docs/operations/health-checks.md).
+
+## Known state
+
+Worth knowing before trusting any of this:
+
+- **Nothing is delivered anywhere.** Alertmanager routes to a null receiver, so
+  all 21 alerts fire into a void. Cheapest gap to close, arguably the most
+  important, because the rules themselves are good.
+- **No dashboards ship.** A fresh Grafana starts empty, and because
+  `allowUiUpdates: false`, a dashboard built in the browser and never exported is
+  lost on the next deploy.
+- **No HTTP-level application metrics.** The backend's `/metrics` endpoint exists
+  and is scraped, but exposes operational telemetry only — no request rate,
+  latency or auth-failure series. Closing that needs work in `boe_app`.
+- **The `boe_app` copy has not been deleted.** Its release tooling still registers
+  this stack, so removal is a change to that tooling rather than a file deletion.
+  Sequenced in
+  [`docs/architecture/03-extraction-boundary.md`](docs/architecture/03-extraction-boundary.md).
+- **Three shell libraries are vendored** from `boe_app` and can drift silently.
+  Same document.
+
+Full register: [`docs/known-gaps.md`](docs/known-gaps.md).
+
+## Documentation
+
+Start at [`docs/README.md`](docs/README.md) for the full reading order.
