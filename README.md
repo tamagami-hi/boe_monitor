@@ -12,6 +12,7 @@ scrape job that reads it is collection and lives here. That boundary is set out 
 
 ```
 stack/    the deployable stack — a flat mirror of the live VPS directory
+nginx/    the vhost and snippet that put Grafana on the tailnet
 docs/     design, operations and reference documentation
 ```
 
@@ -40,7 +41,7 @@ stack/
 
 | Service | Exposure | Purpose |
 | --- | --- | --- |
-| `grafana` | `127.0.0.1:47434` | Dashboards. The only service intended to be publicly proxied. |
+| `grafana` | `127.0.0.1:47434` → nginx | Dashboards. The only service intended to be proxied. |
 | `prometheus` | `127.0.0.1:47431` | Metrics store and rule evaluation. Loopback debugging only. |
 | `alertmanager` | `127.0.0.1:47432` | Alert routing. Loopback only. |
 | `blackbox_exporter` | `127.0.0.1:47433` | External HTTPS, TLS-expiry and readiness probes. |
@@ -103,7 +104,31 @@ targeting the same directory, with the **old, unbindable `GRAFANA_PORT=47430`**.
 Deploy only from here. See
 [`docs/architecture/03-extraction-boundary.md`](docs/architecture/03-extraction-boundary.md).
 
-Then reach Grafana over an SSH tunnel, which is the preferred path:
+Then reach Grafana in a browser, on the tailnet:
+
+```
+https://beonedge-vps.tail4ea2bc.ts.net/grafana/
+```
+
+or via the memorable alias, which 301-redirects there:
+
+```
+http://monitor.boe.app.internal/
+```
+
+That alias needs a hosts entry on each operator device, because MagicDNS does not
+resolve `.internal`:
+
+```
+100.122.85.101 monitor.boe.app.internal
+```
+
+Both require the two nginx files in [`nginx/`](nginx) to be installed, including
+**one line added to `boe_app`'s tailscale vhost** — see
+[`docs/architecture/02-network-exposure-and-access.md`](docs/architecture/02-network-exposure-and-access.md).
+
+The SSH tunnel needs no nginx at all, which makes it the fallback when the proxy
+itself is what you are debugging:
 
 ```bash
 ssh -L 3000:127.0.0.1:47434 beonedge
@@ -137,18 +162,25 @@ configuration. More in
 
 Worth knowing before trusting any of this:
 
+- **Five of ten scrape targets cannot connect.** Everything the stack scrapes on
+  the host publishes to `127.0.0.1`, but the targets dial `172.17.0.1`, the docker
+  bridge gateway. Containers cannot reach host loopback. This takes out `nginx`,
+  both backend `/metrics` jobs and both readiness probes — every application-level
+  signal — while the stack itself reports healthy. Largest concrete defect; one
+  root cause, one fix. See [`docs/known-gaps.md`](docs/known-gaps.md).
 - **Nothing is delivered anywhere.** Alertmanager routes to a null receiver, so
-  all 21 alerts fire into a void. Cheapest gap to close, arguably the most
-  important, because the rules themselves are good.
+  all 21 alerts fire into a void. Cheapest gap to close.
 - **No dashboards ship.** A fresh Grafana starts empty, and because
   `allowUiUpdates: false`, a dashboard built in the browser and never exported is
   lost on the next deploy.
-- **No HTTP-level application metrics.** The backend's `/metrics` endpoint exists
-  and is scraped, but exposes operational telemetry only — no request rate,
-  latency or auth-failure series. Closing that needs work in `boe_app`.
-- **The `boe_app` copy has not been deleted.** Its release tooling still registers
-  this stack, so removal is a change to that tooling rather than a file deletion.
-  Sequenced in
+- **No HTTP-level application metrics.** Even once the scrape path is fixed, the
+  backend exposes operational telemetry only — worker liveness, queue backlog,
+  mandate staleness. No request rate, latency or auth-failure series. Closing that
+  needs work in `boe_app`.
+- **`prod_release` is not deployed** — no `boe_prod_internal` network, no prod
+  containers. Every prod-targeted job and alert is inert.
+- **The `boe_app` copy has not been deleted**, and it targets the same directory
+  with the old unbindable `GRAFANA_PORT=47430`. Deploy only from here. Sequenced in
   [`docs/architecture/03-extraction-boundary.md`](docs/architecture/03-extraction-boundary.md).
 - **Three shell libraries are vendored** from `boe_app` and can drift silently.
   Same document.

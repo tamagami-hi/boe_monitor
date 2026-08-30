@@ -61,10 +61,25 @@ scrape_configs:
         action: drop
 
   # ── nginx ─────────────────────────────────────────────────────────────────
-  # stub_status on the host loopback (see release_manager/nginx/boe-shared.conf).
-  # host.docker.internal is not available on Linux by default, so the compose
-  # file would need an extra_hosts entry; using the docker bridge gateway works
-  # without one.
+  # BROKEN AS WRITTEN — this target cannot connect. Kept so the fix is obvious
+  # rather than forgotten.
+  #
+  # The stub_status block IS installed (boe_app release_manager/nginx/
+  # boe-shared.conf, live on the VPS at /etc/nginx/conf.d/boe-shared.conf), so the
+  # long-standing claim that this target is "down until stub_status is installed"
+  # is wrong. The actual problem is the bind address: it listens on
+  # 127.0.0.1:8080, and a container cannot reach the host's loopback. Verified
+  # with `ss -ltn` — the only listener is 127.0.0.1:8080, nothing on 0.0.0.0 or
+  # 172.17.0.1. So the docker bridge gateway does NOT work here, contrary to the
+  # note this replaces.
+  #
+  # Its own `allow 172.16.0.0/12` shows containers were the intended caller, so
+  # the intent is right and only the bind address is wrong. Two ways to fix, both
+  # needing a decision outside this file:
+  #   1. bind stub_status on the bridge gateway as well (a boe_app change), or
+  #   2. give Prometheus a route to host loopback.
+  # See docs/known-gaps.md — the same root cause breaks the two backend jobs and
+  # both blackbox_health probes below.
   - job_name: nginx
     metrics_path: /nginx_status
     static_configs:
@@ -80,11 +95,18 @@ scrape_configs:
           # beonedge.in is intentionally absent: the marketing site is a separate
           # application on separate infrastructure (AWS) and is not this stack's
           # to monitor. It only posts signups to /api/newuser.
+          #
+          # Grafana is intentionally absent too. It is served at
+          # https://beonedge-vps.tail4ea2bc.ts.net/grafana/ behind an nginx guard
+          # that allows only the Tailscale CGNAT range, and this exporter's
+          # container address is not in that range — it would probe a permanent
+          # 403. Worse, the http_2xx module below counts 403 as success, so the
+          # target would read "up" while proving nothing. Grafana's own
+          # healthcheck in the compose file covers liveness instead.
           - https://app.beonedge.in
           - https://admin.beonedge.in
           - https://dev-app.beonedge.in
           - https://dev-admin.beonedge.in
-          - https://monitor.beonedge.in
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -95,7 +117,11 @@ scrape_configs:
 
   # ── application health, probed from inside the host ───────────────────────
   # /health/ready is deliberately not public (nginx denies it), so it is probed
-  # over the docker bridge gateway against the loopback-published port.
+  # against the loopback-published backend port via the docker bridge gateway.
+  #
+  # BROKEN AS WRITTEN, same root cause as the nginx job above: both backends
+  # publish 127.0.0.1:<port>, so nothing is listening on 172.17.0.1 and these
+  # probes cannot connect. See docs/known-gaps.md.
   - job_name: blackbox_health
     metrics_path: /probe
     params:
@@ -130,6 +156,29 @@ scrape_configs:
   # ── application metrics ───────────────────────────────────────────────────
   # Keep it on the internal network only — an unauthenticated metrics endpoint
   # must never be public (plan §25.1).
+  #
+  # BROKEN AS WRITTEN, same root cause as the nginx job above: both backends
+  # publish 127.0.0.1:<port>, so nothing is listening on 172.17.0.1 and these
+  # scrapes cannot connect. These are the two most valuable jobs in this file —
+  # they carry worker liveness and mandate staleness, and WorkerPassStale depends
+  # on them — so fixing this is the highest-value change here.
+  #
+  # The cleanest fix keeps the endpoint off the host entirely: attach Prometheus
+  # to boe_dev_internal / boe_prod_internal (already declared external in the
+  # compose file) and scrape `backend:<port>` by service name.
+  #
+  # For dev that works today: boe_dev_internal is 172.19.0.0/16, and 172.19.* is
+  # inside the private-address allowlist in
+  # backend_controller/src/runtime/metrics.ts (127.0.0.1, 172.17-172.19, 10.*,
+  # 192.168.*). For prod it needs checking first — boe_prod_internal does not
+  # exist yet, and docker assigns subnets in creation order, so it could land
+  # outside 172.17-172.19 and be rejected by the gate. The neighbouring networks
+  # are already at 172.20 (dev_egress), 172.21 (landing_edge) and 172.22
+  # (dev_frontend), so this is a live risk, not a theoretical one. Pin the subnet
+  # explicitly or widen the allowlist.
+  #
+  # Note also that ProductionBackendNotReady matches on instance=~".*47413.*" and
+  # would need updating alongside. See docs/known-gaps.md.
   - job_name: boe_backend_prod
     metrics_path: /metrics
     static_configs:

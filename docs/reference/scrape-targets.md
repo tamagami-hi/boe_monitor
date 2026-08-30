@@ -8,70 +8,124 @@ Ten jobs. Source:
 | `prometheus` | itself | up |
 | `node` | `node_exporter` over `monitor` | up |
 | `cadvisor` | `cadvisor` over `monitor` | up |
-| `nginx` | host nginx `stub_status` | **down** until the `stub_status` block is installed |
-| `blackbox_https` | external HTTPS + TLS probes | up |
-| `blackbox_health` | external readiness probes | up |
-| `postgres_prod` | `postgres_exporter_prod` | **down** until profile `with-prod-db` is enabled |
-| `postgres_dev` | `postgres_exporter_dev` | **down** until profile `with-dev-db` is enabled |
-| `boe_backend_prod` | `172.17.0.1:47413/metrics` | live in config — see below |
-| `boe_backend_dev` | `172.17.0.1:47423/metrics` | live in config — see below |
+| `blackbox_https` | 4 external HTTPS + TLS probes | up |
+| `nginx` | `172.17.0.1:8080/nginx_status` | **broken** — cannot connect |
+| `blackbox_health` | 2 readiness probes | **broken** — cannot connect |
+| `boe_backend_prod` | `172.17.0.1:47413/metrics` | **broken** — cannot connect, and prod is not deployed |
+| `boe_backend_dev` | `172.17.0.1:47423/metrics` | **broken** — cannot connect |
+| `postgres_prod` | `postgres_exporter_prod` | down until profile `with-prod-db` is enabled |
+| `postgres_dev` | `postgres_exporter_dev` | down until profile `with-dev-db` is enabled |
 
-"State" describes the configuration, not a live observation; the monitoring stack
-is not currently running. Confirm reality with the target-health command in
+Four up, six down, and four of those six are defects rather than deliberate. The
+loopback/bridge-gateway mismatch behind all four is documented in
+[`../known-gaps.md`](../known-gaps.md) — it is one root cause, one fix.
+
+Confirm against reality with the target-health command in
 [`../operations/health-checks.md`](../operations/health-checks.md).
+
+## The loopback mismatch, in one line
+
+Every target written as `172.17.0.1:<port>` is dialling the docker bridge gateway,
+but every one of those services publishes on `127.0.0.1:<port>`. Containers cannot
+reach the host's loopback interface, so the connection is refused before anything
+application-level is consulted. Verified with `ss -ltn` on the VPS: the only
+listeners are `127.0.0.1:47410`, `:47421`, `:47422`, `:47423`, `:47430` and
+`:8080`; nothing on `0.0.0.0` or `172.17.0.1`.
 
 ## The two application-metrics jobs
 
-These matter because older notes say they do not exist.
+These matter twice over: older notes claim they do not exist, and they are the only
+jobs carrying application signal.
 
-`MS_GUIDE.md` states the application scrape jobs are "written and commented out in
-`prometheus.yml`, ready for when the endpoint exists". **They are not commented
-out.** Both `boe_backend_prod` and `boe_backend_dev` are active job definitions,
-with a comment above them explaining only that the targets must stay on the
-internal network because an unauthenticated metrics endpoint must never be public.
+`MS_GUIDE.md` in `boe_app` states the application scrape jobs are "written and
+commented out in `prometheus.yml`, ready for when the endpoint exists". **They are
+not commented out.** Both `boe_backend_prod` and `boe_backend_dev` are active job
+definitions. And the endpoint does exist — `boe_app` serves `/metrics` from
+`backend_controller/src/runtime/health.ts`, rendering via
+`backend_controller/src/runtime/metrics.ts`, gated on the request's remote address
+being private.
 
-And the endpoint does exist. `boe_app` serves `/metrics` from
-`src/runtime/health.ts`, rendering via `src/runtime/metrics.ts`, gated on the
-request's remote address being private.
+**But the scrape cannot reach it**, per the mismatch above. That was previously
+recorded here as UNVERIFIED; it is now verified, and the answer is no.
 
-The targets are `172.17.0.1`, the Docker bridge gateway. That is a private
-address, so it passes the gate — whereas host loopback does not, which is why a
-manual `curl` from the VPS shell returns `403`. See
-[`../operations/health-checks.md`](../operations/health-checks.md) for how to test
-this without drawing the wrong conclusion.
+A related correction: this document previously said the bridge gateway "passes the
+gate — whereas host loopback does not, which is why a manual `curl` from the VPS
+shell returns `403`". That reasoning was wrong in both halves. The allowlist in
+`metrics.ts:50-58` covers `127.0.0.1`, `::1`, `localhost`, `172.17.*`, `172.18.*`,
+`172.19.*`, `10.*` and `192.168.*` — so loopback *is* allowed, and a VPS-shell curl
+should return `200`. Whatever produced that `403` was a source address outside the
+allowlist, most likely a docker gateway on `172.20` or `172.22`.
 
-**UNVERIFIED:** that these two scrapes actually succeed. The endpoint's existence
-and its gate were confirmed read-only; the scrape needs the monitoring stack
-running to observe.
+The gate was never the obstacle. The address is.
+
+Fixing this is the highest-value change available to this stack, because
+`WorkerPassStale` — the one alert that would tell you payment reconciliation has
+silently stopped — depends on these two jobs.
 
 ## Series the backend exposes
 
-Seven, all operational rather than request-level:
+Seven, all operational rather than request-level. Confirmed against
+`backend_controller/src/runtime/metrics.ts`:
 
 ```
-boe_worker_last_success
-boe_worker_last_success_timestamp_seconds
-boe_worker_last_duration_seconds
-boe_worker_backlog_count
+boe_worker_last_success                            labels: worker
+boe_worker_last_success_timestamp_seconds          labels: worker
+boe_worker_last_duration_seconds                   labels: worker
+boe_worker_backlog_count                           labels: queue
 boe_mandate_setup_stale_count
 boe_mandate_collection_stale_count
 boe_mandate_cancel_reconciliation_required_count
 ```
 
-Five of these are consumed by alert rules. `boe_worker_last_duration_seconds` and
-`boe_worker_backlog_count` are exposed but unalerted — reasonable dashboard
-material, and the obvious place to add a backlog alert if queue depth ever
-matters.
+`boe_worker_backlog_count` is emitted per queue, with five queues:
+`payment_reconciliation`, `mandate_reconciliation`, `setup_dispatch`,
+`collection_notify` and `collection_reconcile`.
+
+Five of the seven series are consumed by alert rules.
+`boe_worker_last_duration_seconds` and `boe_worker_backlog_count` are exposed but
+unalerted — reasonable dashboard material, and the obvious place to add a backlog
+alert if queue depth ever matters.
 
 There are no request-rate, latency or auth-failure series. See
 [`../known-gaps.md`](../known-gaps.md).
 
 ## The nginx job
 
-`nginx` requires the `stub_status` block from
-`release_manager/nginx/boe-shared.conf` in `boe_app` to be installed on the host.
-That is nginx configuration belonging to the application's web tier, so it is
-`boe_app`'s to install — see
+**The `stub_status` block is already installed**, contrary to what earlier notes
+here and in `MS_GUIDE.md` claimed. It is in `boe_app` at
+`release_manager/nginx/boe-shared.conf` and live on the VPS at
+`/etc/nginx/conf.d/boe-shared.conf:132`:
+
+```nginx
+server {
+    listen 127.0.0.1:8080;
+    location = /nginx_status {
+        stub_status;
+        allow 127.0.0.1;
+        allow 172.16.0.0/12;   # docker networks (monitoring exporter)
+        deny all;
+    }
+}
+```
+
+Its `allow 172.16.0.0/12` shows docker containers were the intended caller, so the
+intent is right — but `listen 127.0.0.1:8080` means no container can get there. The
+bind address and the allow list contradict each other, and the bind address wins.
+
+Changing it is `boe_app`'s call, since it is nginx configuration fronting the
+application — see
 [`../architecture/03-extraction-boundary.md`](../architecture/03-extraction-boundary.md).
-Until it is, this target is down and there is no visibility into request volume,
-connection counts or nginx-level errors.
+Until then there is no visibility into request volume, connection counts or
+nginx-level errors.
+
+## Grafana is deliberately not probed
+
+`https://monitor.beonedge.in` used to be in the `blackbox_https` target list. It was
+removed: the host never existed, so it was a permanently failing probe.
+
+It was not replaced with the real Grafana URL, and that is deliberate. The vhost
+allows only the Tailscale CGNAT range, and the blackbox exporter's container
+address is not in it, so the probe would get a permanent `403`. Worse, the
+`http_2xx` module counts `403` as success — the target would report healthy while
+proving nothing at all. Grafana's own container healthcheck covers liveness
+instead.

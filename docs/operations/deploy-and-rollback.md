@@ -56,7 +56,19 @@ The port neighbourhood is tabulated in
 ./ms_deploy.sh
 ```
 
-Then reach Grafana over the tunnel:
+Then reach Grafana on the tailnet:
+
+```
+https://beonedge-vps.tail4ea2bc.ts.net/grafana/
+```
+
+or via the alias `http://monitor.boe.app.internal/`, which 301-redirects there.
+Both need the two nginx files in [`../../nginx/`](../../nginx) installed, plus one
+line added to `boe_app`'s tailscale vhost — see
+[`../architecture/02-network-exposure-and-access.md`](../architecture/02-network-exposure-and-access.md).
+
+The SSH tunnel bypasses nginx entirely, so it still works when the proxy is what
+you are debugging:
 
 ```bash
 ssh -L 3000:127.0.0.1:47434 beonedge

@@ -82,11 +82,19 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
-      # Anonymous access disabled: monitor.beonedge.in must never be readable
-      # without credentials (plan §26).
+      # Anonymous access disabled: the dashboards must never be readable without
+      # credentials, even on a tailnet-only name (plan §26). The nginx guard and
+      # Grafana's own login are independent layers; neither is a reason to drop
+      # the other.
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-https://monitor.beonedge.in}
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-https://beonedge-vps.tail4ea2bc.ts.net/grafana/}
+      # Grafana is proxied at /grafana/ on the tailnet MagicDNS host, and nginx
+      # does NOT strip that prefix, so Grafana must expect to receive it. Without
+      # this, Grafana serves its assets from / and the UI loads blank behind the
+      # proxy. Pairs with the no-trailing-slash proxy_pass in
+      # nginx/grafana-location.conf.
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
     volumes:

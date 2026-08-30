@@ -14,11 +14,32 @@ Source: [`../../stack/.env.example`](../../stack/.env.example).
 | `PROMETHEUS_RETENTION` | — | Metric retention window |
 | `GRAFANA_ADMIN_USER` | — | Grafana administrator |
 | `GRAFANA_ADMIN_PASSWORD` | — | **Required, no default.** Set before first deploy |
-| `GRAFANA_ROOT_URL` | — | External URL Grafana believes it is served at |
+| `GRAFANA_ROOT_URL` | `https://beonedge-vps.tail4ea2bc.ts.net/grafana/` | External URL Grafana believes it is served at. Must match the proxy — see below |
 | `PROD_PG_EXPORTER_DSN` | — | Only needed with profile `with-prod-db` |
 | `DEV_PG_EXPORTER_DSN` | — | Only needed with profile `with-dev-db` |
 
 That is the complete list. Eleven variables.
+
+## `GRAFANA_ROOT_URL` and sub-path serving
+
+Grafana is served under a sub-path, which is one decision spread across three
+files. All three must agree:
+
+| File | Setting |
+| --- | --- |
+| this `.env` | `GRAFANA_ROOT_URL=https://beonedge-vps.tail4ea2bc.ts.net/grafana/` |
+| `stack/docker-compose.monitor_service.yml` | `GF_SERVER_SERVE_FROM_SUB_PATH: "true"` |
+| `nginx/grafana-location.conf` | `proxy_pass` with **no** trailing slash |
+
+Get one wrong and Grafana still starts and reports healthy, but serves its assets
+from the wrong prefix — the UI loads blank, which reads as a broken proxy rather
+than a configuration mismatch. That failure mode is why all three are listed
+together here.
+
+`http://monitor.boe.app.internal/` 301-redirects to the same place. It is a
+bookmark alias only; `.internal` is ICANN-reserved and can never hold a real
+certificate. Full reasoning in
+[`../architecture/02-network-exposure-and-access.md`](../architecture/02-network-exposure-and-access.md).
 
 ## Resolved: the `GRAFANA_PORT` collision with the payment service
 

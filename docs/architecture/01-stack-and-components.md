@@ -8,7 +8,7 @@ Source: [`../../stack/docker-compose.monitor_service.yml`](../../stack/docker-co
 
 | Service | Exposure | Purpose |
 | --- | --- | --- |
-| `grafana` | `127.0.0.1:47434` → nginx | Dashboards. The only service intended to be publicly proxied. |
+| `grafana` | `127.0.0.1:47434` → nginx `/grafana/` | Dashboards. The only service intended to be proxied. |
 | `prometheus` | `127.0.0.1:47431` | Metrics store and rule evaluation. Loopback debugging only. |
 | `alertmanager` | `127.0.0.1:47432` | Alert routing. Loopback only. |
 | `blackbox_exporter` | `127.0.0.1:47433` | External HTTPS, TLS-expiry and readiness probes. |

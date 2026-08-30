@@ -40,8 +40,8 @@ renaming when the code followed, and no metric history is lost.
 
 ## Changed at extraction
 
-Two things were deliberately not carried over verbatim. Everything else, including
-`stack/paths.json`, is byte-identical to `boe_app`.
+Three things were deliberately not carried over verbatim. Everything else,
+including `stack/paths.json`, is byte-identical to `boe_app`.
 
 1. **`GRAFANA_PORT` moved from `47430` to `47434`.** 47430 is published by
    `boe-payment-service` in the `boe_landing` stack, so Grafana could not bind it
@@ -51,16 +51,40 @@ Two things were deliberately not carried over verbatim. Everything else, includi
    compose file header, which both still said the backend exposes no `/metrics`
    endpoint and that the application scrape jobs were commented out. Neither was
    true. Recorded in [`known-gaps.md`](known-gaps.md).
+3. **Grafana got a real browser route.** The design's `monitor.beonedge.in` was
+   never built and its blackbox probe would have failed forever. Replaced with a
+   tailnet route — `https://beonedge-vps.tail4ea2bc.ts.net/grafana/`, aliased by
+   `http://monitor.boe.app.internal/` — which gets genuine HTTPS without a public
+   DNS name. This added the [`../nginx/`](../nginx) directory and requires one line
+   in `boe_app`'s tailscale vhost. Recorded in
+   [`architecture/02-network-exposure-and-access.md`](architecture/02-network-exposure-and-access.md).
 
 The deploy directory is unchanged: `/srv/dev_stack/BOE_APP/monitor_service`. It
 already exists on the VPS and every path in `stack/paths.json` still points at it.
+
+## Corrections made while verifying against the running VPS
+
+Four claims in the original documentation turned out to be wrong. They are
+corrected in place, but worth listing because three of them made broken things look
+healthy:
+
+- The `nginx` target is not waiting for `stub_status` to be installed. It **is**
+  installed; it binds `127.0.0.1:8080`, which no container can reach.
+- The application `/metrics` scrapes do not merely need verifying — they **cannot
+  connect**. Both backends publish on loopback while the targets dial the bridge
+  gateway. Five of ten targets fail for this one reason.
+- A `403` from `curl 127.0.0.1:47423/metrics` was documented as expected and proof
+  the gate worked. The allowlist explicitly permits `127.0.0.1`, so that reasoning
+  was wrong.
+- The existing metric volumes would not be "picked up unchanged" — there are none.
+  The stack has never been deployed.
 
 ## Reading order
 
 | Document | Read it for |
 | --- | --- |
 | [`architecture/01-stack-and-components.md`](architecture/01-stack-and-components.md) | What the eight services are, the networks, the volumes, and why there is no Docker socket |
-| [`architecture/02-network-exposure-and-access.md`](architecture/02-network-exposure-and-access.md) | Which ports are bound, what may be proxied, what must never reach the internet |
+| [`architecture/02-network-exposure-and-access.md`](architecture/02-network-exposure-and-access.md) | Which ports are bound, how Grafana reaches a browser, what must never reach the internet |
 | [`architecture/03-extraction-boundary.md`](architecture/03-extraction-boundary.md) | What belongs to this repository versus `boe_app`, and what still has to move |
 | [`operations/deploy-and-rollback.md`](operations/deploy-and-rollback.md) | Deploying, rolling back, and why a "version" here is a configuration revision |
 | [`operations/database-exporters.md`](operations/database-exporters.md) | Turning on the Postgres exporters and creating the monitoring role |
@@ -88,8 +112,11 @@ knowing before you trust any older monitoring note:
 
 1. The design docs describe `MONITOR_APP_PORT`, `MONITOR_API_PORT`,
    `CADVISOR_PORT`, `NODE_EXPORTER_PORT` and `POSTGRES_EXPORTER_PORT`, plus a
-   `monitor.beonedge.in` vhost. **None of those exist.** See
-   [`reference/environment.md`](reference/environment.md).
+   `monitor.beonedge.in` vhost. **None of the five variables exist**, and the vhost
+   was never built — it has since been superseded by the tailnet route rather than
+   implemented as designed. See
+   [`reference/environment.md`](reference/environment.md) and
+   [`architecture/02-network-exposure-and-access.md`](architecture/02-network-exposure-and-access.md).
 2. `MS_GUIDE.md` stated that the backend exposes no `/metrics` endpoint and that
    the application scrape jobs are commented out. **Both were false.** Corrected
    in `stack/MS_GUIDE.md` at extraction; the reasoning is in

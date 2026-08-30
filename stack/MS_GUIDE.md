@@ -67,7 +67,13 @@ without it.
 ./ms_deploy.sh
 ```
 
-Then reach Grafana over the tunnel or via nginx:
+Then reach Grafana on the tailnet at
+`https://beonedge-vps.tail4ea2bc.ts.net/grafana/`, or via the alias
+`http://monitor.boe.app.internal/` which redirects there. Both need the nginx
+files from the `boe_monitor` repository installed.
+
+The SSH tunnel needs no nginx and is the fallback when the proxy is the thing
+under suspicion:
 
 ```bash
 ssh -L 3000:127.0.0.1:47434 beonedge
