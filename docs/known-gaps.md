@@ -70,42 +70,39 @@ Two consequences to accept:
   the subnet or widen the allowlist before prod deploys. See
   [`operations/boe-app-changes.md`](operations/boe-app-changes.md).
 
-**Still open: nginx metrics — two separate blockers, neither in this repo.** The
-`boe_app` fix landed correctly: `172.17.0.1:8080` now listens, verified with
-`ss -ltn`, and `listen 172.17.0.1:8080;` is in the installed
-`/etc/nginx/conf.d/boe-shared.conf`. It was necessary but not sufficient.
+**RESOLVED — nginx metrics.** Took three separate fixes, and the first two were
+necessary but not sufficient:
 
-**Blocker 1 — the host firewall drops all container-to-host traffic.** From the
-Prometheus container, *every* host address and port times out: `172.17.0.1:8080`,
-`172.17.0.1:80`, its own gateway `172.26.0.1:80`, and the host's Tailscale address.
-This is a blanket block, not something specific to port 8080 or to the bridge.
+1. **Bind address.** `stub_status` listened only on `127.0.0.1:8080`, which no
+   container can reach. `boe_app` added `listen 172.17.0.1:8080;`.
+2. **Firewall.** UFW's `deny (incoming)` default dropped all container-to-host
+   traffic — every host address and port timed out from a container, not just
+   8080. A `ufw allow from 172.16.0.0/12 to any port 8080 proto tcp` rule opened
+   it. Docker subnets only; nothing internet-facing.
+3. **Format.** The real defect, and the one no networking fix could touch:
+   **`stub_status` does not emit Prometheus exposition format.** It emits plain
+   text:
 
-That also retrospectively confirms the container-name approach was the only path
-available for the backend metrics — no bind-address change on the host could ever
-have worked while this block exists.
+   ```
+   Active connections: 14
+   server accepts handled requests
+    3167 3167 42107
+   Reading: 0 Writing: 11 Waiting: 3
+   ```
 
-**Blocker 2 — nginx sees an unexpected client address.** Even from the host,
-`curl http://172.17.0.1:8080/nginx_status` returns `403`, while
-`127.0.0.1:8080` returns `200`. The error log says why:
+   Prometheus scraping that fails with
+   `strconv.ParseFloat: parsing "connections:": invalid syntax`. The original job
+   pointed straight at `stub_status`, so it could never have worked, on any
+   network, with any bind address. Fixed by adding an `nginx_exporter` service
+   (`nginx/nginx-prometheus-exporter:1.5.3`) that translates it, with the `nginx`
+   job now targeting `nginx_exporter:9113`.
 
-```
-access forbidden by rule, client: 192.168.1.2, server: _, host: "172.17.0.1:8080"
-```
+Verified end to end before shipping: a throwaway exporter on the monitor network
+returned `nginx_up 1`, `nginx_connections_active 14` and
+`nginx_http_requests_total 42116`.
 
-nginx saw `192.168.1.2` — the VPS's LAN address — not `172.17.0.1`, even though
-`ip route get 172.17.0.1` reports `src 172.17.0.1`. Something is rewriting the
-source on the way in, so the `allow 172.16.0.0/12` rule never matches. Not
-diagnosed further; it needs `iptables -t nat -L` with root.
-
-So the `nginx` job needs a firewall rule allowing docker subnets to reach the host
-on `8080`, and then blocker 2 re-checked from a container, where the source should
-be `172.26.0.x` and legitimately in range. Until both are resolved there is no
-visibility into request volume, connection counts or nginx-level errors.
-
-It is worth asking whether that is worth a firewall change. The edge already has
-external HTTPS and TLS-expiry probes; what is missing is request-rate and
-connection-count detail. Dropping the job is a defensible alternative to widening
-the firewall — see [`operations/boe-app-changes.md`](operations/boe-app-changes.md).
+The sequence is worth remembering. Each fix revealed the next, and only the third
+was the actual bug — the first two were real obstacles standing in front of it.
 
 **No database metrics.** Both Postgres exporters are behind compose profiles and
 not enabled, so `PostgresDown`, `PostgresConnectionsHigh` and `PostgresDeadlocks`

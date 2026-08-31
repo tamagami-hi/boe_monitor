@@ -32,6 +32,7 @@ revision's pinned tags.
 | `blackbox_exporter` | `127.0.0.1:47433` | External HTTPS / TLS / readiness probes. |
 | `node_exporter` | internal | Host CPU, memory, disk, network. |
 | `cadvisor` | internal | Per-container CPU, memory, restarts. |
+| `nginx_exporter` | internal | Translates nginx `stub_status` into Prometheus format. |
 | `postgres_exporter_prod` | internal, profile `with-prod-db` | Production database internals. |
 | `postgres_exporter_dev` | internal, profile `with-dev-db` | Development database internals. |
 

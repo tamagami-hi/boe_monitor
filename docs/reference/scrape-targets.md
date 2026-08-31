@@ -11,16 +11,14 @@ Ten jobs. Source:
 | `blackbox_https` | 4 external HTTPS + TLS probes | up |
 | `boe_backend_dev` | `boe-dev-backend:47423/metrics` | up — fixed 2026-08-30 |
 | `blackbox_health` dev | `boe-dev-backend:47423/health/ready` | up — fixed 2026-08-30 |
+| `nginx` | `nginx_exporter:9113` | up — fixed 2026-08-31 |
 | `boe_backend_prod` | `boe-prod-backend:47413/metrics` | down — prod not deployed |
 | `blackbox_health` prod | `boe-prod-backend:47413/health/ready` | down — prod not deployed |
-| `nginx` | `172.17.0.1:8080/nginx_status` | **down** — needs one line in `boe_app` |
 | `postgres_prod` | `postgres_exporter_prod` | down until profile `with-prod-db` is enabled |
 | `postgres_dev` | `postgres_exporter_dev` | down until profile `with-dev-db` is enabled |
 
-Six up once deployed. The prod and `postgres_*` rows are down because what they
-watch does not exist yet, which is not a fault. `nginx` is a real defect with a
-known one-line fix — see
-[`../operations/boe-app-changes.md`](../operations/boe-app-changes.md).
+Seven up. The remaining four are down because what they watch does not exist yet —
+prod is not deployed and the exporter profiles are off — which is not a fault.
 
 Confirm against reality with the target-health command in
 [`../operations/health-checks.md`](../operations/health-checks.md).
@@ -109,32 +107,28 @@ There are no request-rate, latency or auth-failure series. See
 
 ## The nginx job
 
-**The `stub_status` block is already installed**, contrary to what earlier notes
-here and in `MS_GUIDE.md` claimed. It is in `boe_app` at
-`release_manager/nginx/boe-shared.conf` and live on the VPS at
-`/etc/nginx/conf.d/boe-shared.conf:132`:
+**Scraped via `nginx_exporter`, not `stub_status` directly.** That indirection is
+the whole point: `stub_status` emits plain text, not Prometheus format, so
+Prometheus scraping it fails with
+`strconv.ParseFloat: parsing "connections:": invalid syntax`. The original job
+pointed straight at it and could never have worked.
 
-```nginx
-server {
-    listen 127.0.0.1:8080;
-    location = /nginx_status {
-        stub_status;
-        allow 127.0.0.1;
-        allow 172.16.0.0/12;   # docker networks (monitoring exporter)
-        deny all;
-    }
-}
-```
+Three things had to be true, and they were fixed in this order — each revealing the
+next:
 
-Its `allow 172.16.0.0/12` shows docker containers were the intended caller, so the
-intent is right — but `listen 127.0.0.1:8080` means no container can get there. The
-bind address and the allow list contradict each other, and the bind address wins.
+| # | Problem | Fix |
+| --- | --- | --- |
+| 1 | `stub_status` bound `127.0.0.1:8080` only | `boe_app` added `listen 172.17.0.1:8080;` |
+| 2 | UFW `deny (incoming)` dropped all container→host traffic | `ufw allow from 172.16.0.0/12 to any port 8080 proto tcp` |
+| 3 | `stub_status` output is not Prometheus format | added `nginx_exporter` to translate it |
 
-Changing it is `boe_app`'s call, since it is nginx configuration fronting the
-application — see
-[`../architecture/03-extraction-boundary.md`](../architecture/03-extraction-boundary.md).
-Until then there is no visibility into request volume, connection counts or
-nginx-level errors.
+Only the third was the actual bug. The first two were real obstacles standing in
+front of it, which is why the target kept failing with a *different* error after
+each fix.
+
+Series it provides: `nginx_up`, `nginx_connections_{active,accepted,handled,reading,writing,waiting}`
+and `nginx_http_requests_total`. Enough for request volume and connection
+saturation; not per-route or per-status detail, which `stub_status` does not carry.
 
 ## Grafana is deliberately not probed
 

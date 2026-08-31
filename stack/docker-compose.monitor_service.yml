@@ -204,6 +204,34 @@ services:
       #   docker exec boe-ms-blackbox wget -qO- -T5 https://app.beonedge.in >/dev/null && echo egress-ok
       - dev_internal
 
+  # ── nginx request and connection metrics ──────────────────────────────────
+  # Translates nginx's stub_status into Prometheus format. This indirection is
+  # not optional: stub_status emits plain text —
+  #
+  #     Active connections: 14
+  #     server accepts handled requests
+  #      3167 3167 42107
+  #
+  # — which Prometheus cannot parse. Scraping stub_status directly fails with
+  # `strconv.ParseFloat: parsing "connections:": invalid syntax`, which is exactly
+  # what the original nginx job did. No amount of network or bind-address fixing
+  # helps; it needs a translator.
+  #
+  # Reaches nginx on the host over the docker bridge. That requires a ufw rule
+  # allowing 172.16.0.0/12 to reach host port 8080, plus `listen 172.17.0.1:8080`
+  # in boe_app's boe-shared.conf — both applied. See
+  # docs/operations/boe-app-changes.md.
+  nginx_exporter:
+    image: nginx/nginx-prometheus-exporter:1.5.3
+    container_name: ${BOE_CONTAINER_PREFIX:-boe-ms}-nginx-exporter
+    <<: *security
+    user: "65534:65534"
+    command:
+      - --nginx.scrape-uri=http://172.17.0.1:8080/nginx_status
+      - --web.listen-address=0.0.0.0:9113
+    networks:
+      - monitor
+
   # ── database metrics ──────────────────────────────────────────────────────
   # Joins the application stacks' internal networks (declared external below) so
   # it can reach each postgres by service name without any host port binding.

@@ -1,6 +1,6 @@
 # Stack and components
 
-Eight services, one compose file, deployed as compose project `boe_monitor`.
+Nine services, one compose file, deployed as compose project `boe_monitor`.
 
 Source: [`../../stack/docker-compose.monitor_service.yml`](../../stack/docker-compose.monitor_service.yml).
 
@@ -14,6 +14,7 @@ Source: [`../../stack/docker-compose.monitor_service.yml`](../../stack/docker-co
 | `blackbox_exporter` | `127.0.0.1:47433` | External HTTPS, TLS-expiry and readiness probes. |
 | `node_exporter` | internal | Host CPU, memory, disk, network. |
 | `cadvisor` | internal | Per-container CPU, memory, restart counts. |
+| `nginx_exporter` | internal | Translates nginx `stub_status` into Prometheus format. |
 | `postgres_exporter_prod` | internal, profile `with-prod-db` | Production database internals. |
 | `postgres_exporter_dev` | internal, profile `with-dev-db` | Development database internals. |
 

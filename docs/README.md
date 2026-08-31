@@ -83,7 +83,7 @@ healthy:
 
 | Document | Read it for |
 | --- | --- |
-| [`architecture/01-stack-and-components.md`](architecture/01-stack-and-components.md) | What the eight services are, the networks, the volumes, and why there is no Docker socket |
+| [`architecture/01-stack-and-components.md`](architecture/01-stack-and-components.md) | What the nine services are, the networks, the volumes, and why there is no Docker socket |
 | [`architecture/02-network-exposure-and-access.md`](architecture/02-network-exposure-and-access.md) | Which ports are bound, how Grafana reaches a browser, what must never reach the internet |
 | [`architecture/03-extraction-boundary.md`](architecture/03-extraction-boundary.md) | What belongs to this repository versus `boe_app`, and what still has to move |
 | [`operations/deploy-and-rollback.md`](operations/deploy-and-rollback.md) | Deploying, rolling back, and why a "version" here is a configuration revision |

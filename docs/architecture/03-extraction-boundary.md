@@ -35,7 +35,7 @@ now lives under `stack/` here, copied byte-for-byte from `boe_app` commit
 `cfccf0b` on 2026-08-30:
 
 ```
-stack/docker-compose.monitor_service.yml      the eight-service stack
+stack/docker-compose.monitor_service.yml      the nine-service stack
 stack/.env.example                            its environment contract
 stack/MS_GUIDE.md                             the on-VPS operator guide
 stack/ms_deploy.sh, stack/ms_rollback.sh      VPS-native deploy and rollback

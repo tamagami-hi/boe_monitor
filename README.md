@@ -23,7 +23,7 @@ their siblings from `$HERE`, so rearranging the directory breaks them.
 
 ```
 stack/
-├── docker-compose.monitor_service.yml   eight services, upstream images only
+├── docker-compose.monitor_service.yml   nine services, upstream images only
 ├── .env.example                         the environment contract
 ├── paths.json                           path contract (mode 600, tracked)
 ├── ms_deploy.sh  ms_rollback.sh         VPS-native deploy and rollback
@@ -37,7 +37,7 @@ stack/
     └── grafana/provisioning/             datasources + dashboard providers
 ```
 
-## The eight services
+## The nine services
 
 | Service | Exposure | Purpose |
 | --- | --- | --- |
@@ -47,6 +47,7 @@ stack/
 | `blackbox_exporter` | `127.0.0.1:47433` | External HTTPS, TLS-expiry and readiness probes. |
 | `node_exporter` | internal | Host CPU, memory, disk, network. |
 | `cadvisor` | internal | Per-container CPU, memory, restart counts. |
+| `nginx_exporter` | internal | Translates nginx `stub_status` into Prometheus format. |
 | `postgres_exporter_prod` | internal, profile `with-prod-db` | Production database internals. |
 | `postgres_exporter_dev` | internal, profile `with-dev-db` | Development database internals. |
 
