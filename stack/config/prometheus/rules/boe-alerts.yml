@@ -82,10 +82,17 @@ groups:
           summary: "Container {{ $labels.name }} is restarting repeatedly"
           description: "{{ $value }} restarts in 15 minutes."
 
+      # The `> 0` on the denominator is load-bearing, not defensive noise. No
+      # boe-dev-* container sets a memory limit today, so the limit series is 0 for
+      # all of them. Dividing by it yields +Inf, which is > 0.9, so without this
+      # guard the rule would fire critical-adjacent warnings for every container
+      # the moment the limit metric started being collected. Filtering the
+      # denominator means the rule evaluates only where a limit actually exists,
+      # and becomes live by itself if limits are ever set.
       - alert: ContainerHighMemory
         expr: |
           container_memory_working_set_bytes{name=~"boe.*"}
-            / container_spec_memory_limit_bytes{name=~"boe.*"} > 0.9
+            / (container_spec_memory_limit_bytes{name=~"boe.*"} > 0) > 0.9
         for: 10m
         labels:
           severity: warning

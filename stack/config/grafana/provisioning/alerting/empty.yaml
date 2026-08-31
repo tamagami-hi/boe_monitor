@@ -1,0 +1,21 @@
+# Deliberately provisions nothing.
+#
+# This file exists so the directory exists. Grafana scans every provisioning
+# subdirectory at startup and logs at ERROR level when one is missing:
+#
+#   logger=provisioning.alerting level=error
+#   msg="can't read alerting provisioning files from directory"
+#
+# A .gitkeep does keep the directory, but Grafana then warns about the suffix
+# ("file has invalid suffix '.gitkeep' (.yaml,.yml,.json accepted)"), so a valid
+# but empty YAML document is the quiet option.
+#
+# WHY NO GRAFANA-MANAGED ALERT RULES LIVE HERE
+# Alerting belongs to Prometheus: rules in config/prometheus/rules/boe-alerts.yml,
+# routing in config/alertmanager/alertmanager.yml. Grafana reads those through the
+# Alertmanager datasource; it does not own them.
+#
+# Adding rules here would create a second alerting engine with its own evaluation
+# loop and its own notification path, so an alert could fire in one system and be
+# silent in the other. One engine, one router.
+apiVersion: 1

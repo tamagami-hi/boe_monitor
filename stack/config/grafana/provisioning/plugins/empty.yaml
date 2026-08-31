@@ -1,0 +1,13 @@
+# Deliberately provisions nothing.
+#
+# Exists so the directory exists — Grafana logs at ERROR level when a provisioning
+# subdirectory is absent:
+#
+#   logger=provisioning.plugins level=error
+#   msg="Failed to read plugin provisioning files from directory"
+#
+# No plugins are provisioned. Every panel type used by the shipped dashboards is
+# core to Grafana, which keeps the image reproducible from its pinned tag alone
+# with no install step at deploy time.
+apiVersion: 1
+apps: []

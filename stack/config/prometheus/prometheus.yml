@@ -53,8 +53,16 @@ scrape_configs:
       - targets: ["cadvisor:8080"]
     metric_relabel_configs:
       - source_labels: [__name__]
-        regex: "container_(cpu_usage_seconds_total|memory_usage_bytes|memory_working_set_bytes|network_receive_bytes_total|network_transmit_bytes_total|fs_usage_bytes|last_seen|start_time_seconds|tasks_state)"
+        regex: "container_(cpu_usage_seconds_total|memory_usage_bytes|memory_working_set_bytes|spec_memory_limit_bytes|network_receive_bytes_total|network_transmit_bytes_total|fs_usage_bytes|last_seen|start_time_seconds|tasks_state)"
         action: keep
+      # spec_memory_limit_bytes was missing from the list above, which made
+      # ContainerHighMemory permanently inert — it divides working set by the
+      # limit, and the limit was being dropped before it reached the TSDB.
+      #
+      # Note it is 0 for every boe-dev-* container today, because none of them set
+      # a memory limit. The alert guards against that explicitly rather than
+      # dividing by zero; see boe-alerts.yml.
+      #
       # Drop the noisy per-container-id series with no name label.
       - source_labels: [name]
         regex: "^$"
