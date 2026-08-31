@@ -165,9 +165,25 @@ services:
     networks:
       - monitor
 
-  # ── container metrics (no docker socket) ──────────────────────────────────
+  # ── container metrics ─────────────────────────────────────────────────────
+  # v0.60.5 from ghcr, NOT gcr.io/cadvisor/cadvisor:v0.49.1.
+  #
+  # v0.49.1 spoke Docker API 1.41; this host's Docker requires >= 1.44, so
+  # cAdvisor's docker factory failed to register:
+  #
+  #   Registration of the docker container factory failed: client version 1.41
+  #   is too old. Minimum supported API version is 1.44
+  #
+  # The effect was total but silent: cAdvisor stayed "up" and reported raw cgroup
+  # paths (id="/system.slice/...") with NO name= label. prometheus.yml drops
+  # series with an empty name, so every container metric was discarded — zero
+  # container_* series ingested, and ContainerRestartLoop / ContainerHighMemory
+  # inert. v0.60.5 emits name= correctly; verified 11268 labelled lines and all
+  # nine boe-dev-* containers.
+  #
+  # gcr.io only carries up to v0.52.1; releases past that are on ghcr.io.
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    image: ghcr.io/google/cadvisor:v0.60.5
     container_name: ${BOE_CONTAINER_PREFIX:-boe-ms}-cadvisor
     <<: *security
     privileged: false

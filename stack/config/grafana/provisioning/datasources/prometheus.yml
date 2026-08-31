@@ -1,9 +1,24 @@
 # Grafana datasource provisioning — Prometheus reached over the monitoring
 # network by service name, so no host port is involved.
+#
+# The uids are set EXPLICITLY and must not change. Dashboard JSON in
+# dashboards/json/ references them by uid; if Grafana generates a random uid
+# instead, every panel in every shipped dashboard resolves to "datasource not
+# found" and the dashboard renders empty with no obvious cause.
 apiVersion: 1
+
+# Removes datasources by name before the ones below are applied. `alertmanager-1`
+# was created in Grafana's own database with an EMPTY url — most likely by a click
+# in the alerting UI — and an alertmanager datasource with no url throws an error
+# toast on page load. Provisioned entries cannot be deleted from the UI, so this
+# is the only way to keep it gone across restarts.
+deleteDatasources:
+  - name: alertmanager-1
+    orgId: 1
 
 datasources:
   - name: Prometheus
+    uid: boe-prometheus
     type: prometheus
     access: proxy
     url: http://prometheus:9090
@@ -14,6 +29,7 @@ datasources:
       httpMethod: POST
 
   - name: Alertmanager
+    uid: boe-alertmanager
     type: alertmanager
     access: proxy
     url: http://alertmanager:9093
