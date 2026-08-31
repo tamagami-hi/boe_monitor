@@ -28,7 +28,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "boe_worker_last_success{environment=\"development\"}",
+          "expr": "boe_worker_last_success{environment=\"dev\"}",
           "legendFormat": "{{worker}}",
           "instant": true
         }
@@ -61,7 +61,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "time() - boe_worker_last_success_timestamp_seconds{environment=\"development\"}",
+          "expr": "time() - boe_worker_last_success_timestamp_seconds{environment=\"dev\"}",
           "legendFormat": "{{worker}}"
         }
       ],
@@ -87,7 +87,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "boe_worker_last_duration_seconds{environment=\"development\"}",
+          "expr": "boe_worker_last_duration_seconds{environment=\"dev\"}",
           "legendFormat": "{{worker}}"
         }
       ],
@@ -109,7 +109,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "boe_worker_backlog_count{environment=\"development\"}",
+          "expr": "boe_worker_backlog_count{environment=\"dev\"}",
           "legendFormat": "{{queue}}"
         }
       ],
@@ -129,9 +129,9 @@
       "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
       "gridPos": { "h": 6, "w": 12, "x": 12, "y": 6 },
       "targets": [
-        { "refId": "A", "expr": "boe_mandate_setup_stale_count{environment=\"development\"}", "legendFormat": "setup stale", "instant": true },
-        { "refId": "B", "expr": "boe_mandate_collection_stale_count{environment=\"development\"}", "legendFormat": "collection stale", "instant": true },
-        { "refId": "C", "expr": "boe_mandate_cancel_reconciliation_required_count{environment=\"development\"}", "legendFormat": "cancel needs reconciliation", "instant": true }
+        { "refId": "A", "expr": "boe_mandate_setup_stale_count{environment=\"dev\"}", "legendFormat": "setup stale", "instant": true },
+        { "refId": "B", "expr": "boe_mandate_collection_stale_count{environment=\"dev\"}", "legendFormat": "collection stale", "instant": true },
+        { "refId": "C", "expr": "boe_mandate_cancel_reconciliation_required_count{environment=\"dev\"}", "legendFormat": "cancel needs reconciliation", "instant": true }
       ],
       "options": {
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },

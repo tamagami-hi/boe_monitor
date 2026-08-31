@@ -1,9 +1,35 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# boe-alerts.yml — alerting rules (plan §29).
+# boe-alerts.yml — alerting rules.
 #
-# Thresholds are starting points, deliberately conservative. Tune them after a
-# week of real data: an alert that fires constantly trains people to ignore it,
-# which is worse than having no alert at all.
+# ── THE RULE THIS FILE IS BUILT AROUND ──────────────────────────────────────
+# Green must mean the monitored system is genuinely healthy, not that the
+# monitoring processes are running. An exporter answering a scrape while
+# reporting nothing useful is the worst failure mode there is, because every
+# dashboard looks fine. The boe-monitoring-integrity group exists solely to
+# catch that class, and it exists because it already happened: cAdvisor v0.49
+# stayed up==1 for a day while producing zero container metrics.
+#
+# ── SEVERITY POLICY ─────────────────────────────────────────────────────────
+#   environment=prod    warning  = degraded operation
+#                       critical = service, data, payment or database failure
+#   environment=dev     warning  = default for anything
+#                       critical = reserved; dev cannot page on its own
+#   environment=infra   warning  = degraded shared infrastructure
+#                       critical = host-wide or monitoring-pipeline failure,
+#                                  because it blinds or breaks BOTH environments
+#   environment=landing observed, never alerted — the boe_landing stack is not
+#                       this repository's to own
+#
+# A dev container restart and the production backend going down must not have
+# the same notification behaviour. That separation is enforced by the
+# `environment` label, attached at scrape time — see prometheus.yml.
+#
+# ── deploy_state ────────────────────────────────────────────────────────────
+# Rules that mean "this should be running" match deploy_state="expected". Targets
+# that are intentionally not deployed carry deploy_state="planned" and are
+# reported by ScrapeTargetPlannedAbsent at info severity instead. Nothing is
+# silenced or deleted; flipping the label in prometheus.yml is what declares a
+# service live and makes its absence alertable.
 #
 # No alert message includes a secret, a token, or user data.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -12,41 +38,55 @@ groups:
   # ── availability ──────────────────────────────────────────────────────────
   - name: boe-availability
     rules:
-      # Only app.beonedge.in. admin.beonedge.in is NOT matched because it does not
-      # exist and never will — see the note in prometheus.yml. Matching it here
-      # made this rule fire critical, permanently, with no possible resolution.
       - alert: ProductionEndpointDown
-        expr: probe_success{instance="https://app.beonedge.in"} == 0
+        expr: probe_success{environment="prod",component="app_frontend",deploy_state="expected"} == 0
         for: 3m
         labels:
           severity: critical
-          environment: production
+          environment: prod
+          component: app_frontend
         annotations:
           summary: "Production endpoint unreachable: {{ $labels.instance }}"
-          description: "Blackbox probes have failed for 3 minutes."
+          description: "Blackbox probes have failed for 3 minutes. This is user-facing."
 
       - alert: ProductionBackendNotReady
-        expr: probe_success{probe="readiness",instance=~".*47413.*"} == 0
+        expr: probe_success{environment="prod",probe="readiness",deploy_state="expected"} == 0
         for: 2m
         labels:
           severity: critical
-          environment: production
+          environment: prod
+          component: backend
         annotations:
           summary: "Production backend readiness failing"
           description: "/health/ready is not returning 200. The database dependency is the usual cause."
 
-      # dev-admin.beonedge.in is NOT matched — no DNS record, by design.
       - alert: DevelopmentEndpointDown
-        expr: probe_success{instance="https://dev-app.beonedge.in"} == 0
+        expr: probe_success{environment="dev",component="app_frontend",deploy_state="expected"} == 0
         for: 15m
         labels:
           severity: warning
-          environment: development
+          environment: dev
+          component: app_frontend
         annotations:
           summary: "Development endpoint unreachable: {{ $labels.instance }}"
-          description: "Only a warning — the dev stack is not always expected to be up."
+          description: "Warning only — the dev stack is not always expected to be up. 15m avoids flagging a redeploy."
+
+      # New. Dev had endpoint coverage but no readiness coverage, so a dev
+      # backend that answered HTTP while failing its database check was invisible.
+      - alert: DevelopmentBackendNotReady
+        expr: probe_success{environment="dev",probe="readiness",deploy_state="expected"} == 0
+        for: 10m
+        labels:
+          severity: warning
+          environment: dev
+          component: backend
+        annotations:
+          summary: "Development backend readiness failing"
+          description: "/health/ready is not returning 200 on the dev backend."
 
   # ── TLS ───────────────────────────────────────────────────────────────────
+  # Measured externally, so this catches a certificate that renewed on disk but
+  # was never reloaded by nginx — the failure a filesystem check misses.
   - name: boe-tls
     rules:
       - alert: CertificateExpiringSoon
@@ -58,48 +98,142 @@ groups:
           summary: "TLS certificate for {{ $labels.instance }} expires in {{ $value | printf \"%.0f\" }} days"
           description: "Certbot renews at 30 days. Below 21 means renewal is failing."
 
+      # Critical only for prod. A dev certificate inside 7 days is still covered
+      # by the warning above; it does not justify waking anyone.
       - alert: CertificateExpiringCritical
-        expr: (probe_ssl_earliest_cert_expiry - time()) / 86400 < 7
+        expr: (probe_ssl_earliest_cert_expiry{environment="prod"} - time()) / 86400 < 7
         for: 30m
         labels:
           severity: critical
+          environment: prod
         annotations:
-          summary: "TLS certificate for {{ $labels.instance }} expires in under 7 days"
+          summary: "Production TLS certificate for {{ $labels.instance }} expires in under 7 days"
           description: "Run: sudo certbot renew --dry-run"
 
   # ── containers ────────────────────────────────────────────────────────────
+  # Split by environment so severity can differ. Same alertname across the
+  # rules, so routing and grouping stay simple.
+  #
+  # WORKERS ARE NO LONGER EXCLUDED. The previous rule carried
+  # name!~".*worker.*" with the comment "they exit and restart by design".
+  # Checked against the running stack: all four dev workers report
+  # RestartCount=0 with five days of uptime, and 0 restarts over 6h. They are
+  # long-running. The exclusion was a blind spot over the four processes that
+  # actually move money.
+  #
+  # boe-ms-* is separated into `infra` rather than matched by name=~"boe.*".
+  # Under the old rule, restarting Grafana counted toward a CRITICAL alert —
+  # observed at 2 restarts/6h against a threshold of >3 in 15m.
   - name: boe-containers
     rules:
-      # A container whose start time keeps moving is crash-looping. Workers are
-      # excluded: they exit and restart by design.
       - alert: ContainerRestartLoop
-        expr: |
-          changes(container_start_time_seconds{name=~"boe.*", name!~".*worker.*"}[15m]) > 3
+        expr: changes(container_start_time_seconds{environment="prod"}[15m]) > 3
         for: 5m
         labels:
           severity: critical
+          environment: prod
+          component: container
         annotations:
-          summary: "Container {{ $labels.name }} is restarting repeatedly"
+          summary: "Production container {{ $labels.name }} is restarting repeatedly"
           description: "{{ $value }} restarts in 15 minutes."
 
-      # The `> 0` on the denominator is load-bearing, not defensive noise. No
-      # boe-dev-* container sets a memory limit today, so the limit series is 0 for
-      # all of them. Dividing by it yields +Inf, which is > 0.9, so without this
-      # guard the rule would fire critical-adjacent warnings for every container
-      # the moment the limit metric started being collected. Filtering the
-      # denominator means the rule evaluates only where a limit actually exists,
-      # and becomes live by itself if limits are ever set.
-      - alert: ContainerHighMemory
-        expr: |
-          container_memory_working_set_bytes{name=~"boe.*"}
-            / (container_spec_memory_limit_bytes{name=~"boe.*"} > 0) > 0.9
+      - alert: ContainerRestartLoop
+        expr: changes(container_start_time_seconds{environment="dev"}[15m]) > 3
+        for: 5m
+        labels:
+          severity: warning
+          environment: dev
+          component: container
+        annotations:
+          summary: "Development container {{ $labels.name }} is restarting repeatedly"
+          description: "{{ $value }} restarts in 15 minutes."
+
+      # Monitoring's own containers. Worth knowing — a crash-looping Prometheus
+      # or Grafana degrades observability — but a deliberate redeploy also lands
+      # here, so it is a warning and the threshold is higher.
+      - alert: MonitoringContainerRestartLoop
+        expr: changes(container_start_time_seconds{environment="infra",name=~"boe-ms-.*"}[15m]) > 4
         for: 10m
         labels:
           severity: warning
+          environment: infra
+          component: monitoring
+        annotations:
+          summary: "Monitoring container {{ $labels.name }} is restarting repeatedly"
+          description: "{{ $value }} restarts in 15 minutes. Observability itself is degraded."
+
+      # The `> 0` on the denominator is load-bearing, not defensive noise. No
+      # boe container sets a memory limit today, so the limit series is 0 for all
+      # of them. Dividing by it yields +Inf, which is > 0.9, so without this
+      # guard the rule fires for every container the moment the limit metric is
+      # collected. Filtering the denominator means the rule evaluates only where
+      # a limit actually exists, and becomes live by itself if limits are set.
+      - alert: ContainerHighMemory
+        expr: |
+          container_memory_working_set_bytes{environment="prod"}
+            / (container_spec_memory_limit_bytes{environment="prod"} > 0) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          environment: prod
+          component: container
         annotations:
           summary: "{{ $labels.name }} is above 90% of its memory limit"
 
+      - alert: ContainerHighMemory
+        expr: |
+          container_memory_working_set_bytes{environment="dev"}
+            / (container_spec_memory_limit_bytes{environment="dev"} > 0) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          environment: dev
+          component: container
+        annotations:
+          summary: "{{ $labels.name }} is above 90% of its memory limit"
+
+      # A container that was being reported an hour ago and is now gone. Catches
+      # a container that died and was not restarted, which no restart-rate rule
+      # can see — `changes()` over a vanished series returns nothing.
+      #
+      # Derived from observed state rather than a hard-coded expected list, so it
+      # needs no maintenance as the stacks change. A deliberate `docker rm` also
+      # trips it, which is why dev is a warning and the window is generous.
+      #
+      # Inhibited by CadvisorNoContainerMetrics in Alertmanager: if cAdvisor
+      # breaks, every container vanishes at once and the integrity alert is the
+      # cause worth reporting, not one alert per container.
+      - alert: ContainerAbsent
+        expr: |
+          count by (name, environment) (container_last_seen{environment="prod"} offset 1h)
+            unless
+          count by (name, environment) (container_last_seen{environment="prod"})
+        for: 15m
+        labels:
+          severity: critical
+          environment: prod
+          component: container
+        annotations:
+          summary: "Production container {{ $labels.name }} has disappeared"
+          description: "It was reporting an hour ago and is no longer present. It died and was not restarted, or it was removed."
+
+      - alert: ContainerAbsent
+        expr: |
+          count by (name, environment) (container_last_seen{environment="dev"} offset 1h)
+            unless
+          count by (name, environment) (container_last_seen{environment="dev"})
+        for: 15m
+        labels:
+          severity: warning
+          environment: dev
+          component: container
+        annotations:
+          summary: "Development container {{ $labels.name }} has disappeared"
+          description: "It was reporting an hour ago and is no longer present."
+
   # ── host ──────────────────────────────────────────────────────────────────
+  # Shared by every stack on the box, so `infra`. A full disk takes down dev,
+  # prod and monitoring together, which is why these stay critical.
   - name: boe-host
     rules:
       - alert: DiskSpaceLow
@@ -109,6 +243,8 @@ groups:
         for: 10m
         labels:
           severity: warning
+          environment: infra
+          component: host
         annotations:
           summary: "Disk space low on {{ $labels.mountpoint }}"
           description: "{{ $value | humanizePercentage }} remaining. Deploys need headroom for rollback archives."
@@ -120,6 +256,8 @@ groups:
         for: 5m
         labels:
           severity: critical
+          environment: infra
+          component: host
         annotations:
           summary: "Disk space CRITICAL on {{ $labels.mountpoint }}"
 
@@ -131,6 +269,8 @@ groups:
         for: 5m
         labels:
           severity: critical
+          environment: infra
+          component: host
         annotations:
           summary: "Backup disk /srv/backup is not mounted"
           description: "No rollback artifacts or database snapshots can be written. Deploys will refuse to run."
@@ -140,27 +280,46 @@ groups:
         for: 20m
         labels:
           severity: warning
+          environment: infra
+          component: host
         annotations:
-          summary: "Sustained CPU above 90%"
+          summary: "Sustained CPU above 90% for 20 minutes"
 
       - alert: HostMemoryPressure
         expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
         for: 15m
         labels:
           severity: warning
+          environment: infra
+          component: host
         annotations:
           summary: "Less than 10% memory available"
 
   # ── database ──────────────────────────────────────────────────────────────
+  # Inert until an exporter profile is enabled. Scoped to deploy_state="expected"
+  # so enabling a profile is what makes them live, rather than a rule edit.
   - name: boe-database
     rules:
       - alert: PostgresDown
-        expr: pg_up == 0
+        expr: pg_up{environment="prod",deploy_state="expected"} == 0
         for: 2m
         labels:
           severity: critical
+          environment: prod
+          component: database
         annotations:
-          summary: "PostgreSQL unreachable ({{ $labels.environment }})"
+          summary: "Production PostgreSQL unreachable"
+          description: "The exporter is running but cannot reach the database. Payments and investor data are affected."
+
+      - alert: PostgresDown
+        expr: pg_up{environment="dev",deploy_state="expected"} == 0
+        for: 5m
+        labels:
+          severity: warning
+          environment: dev
+          component: database
+        annotations:
+          summary: "Development PostgreSQL unreachable"
 
       - alert: PostgresConnectionsHigh
         expr: |
@@ -169,6 +328,7 @@ groups:
         for: 10m
         labels:
           severity: warning
+          component: database
         annotations:
           summary: "PostgreSQL connections above 80% of max ({{ $labels.environment }})"
 
@@ -177,64 +337,330 @@ groups:
         for: 1m
         labels:
           severity: warning
+          component: database
         annotations:
           summary: "PostgreSQL deadlock detected ({{ $labels.environment }})"
 
-  # ── workers and mandate operations ────────────────────────────────────────
+  # ── workers ───────────────────────────────────────────────────────────────
+  # WorkerPassStale is the highest-value alert in this file. A reconciliation
+  # worker that stops passing is invisible to every other check: the container is
+  # up, the host is healthy, endpoints answer, and payments quietly stop settling.
+  #
+  # THE 300s THRESHOLD IS NOW VERIFIED, not assumed. Earlier notes flagged a risk
+  # that the payment worker's idle ceiling might exceed it and cause false
+  # positives. Measured over 20h of real data, the worst observed staleness per
+  # worker was: email_dispatch 29s, payment_reconciliation 37s,
+  # mandate_collection 79s, sip_schedule 79s. Nothing came within 3.8x of 300s,
+  # and the threshold was never crossed. It has ample headroom.
   - name: boe-workers
     rules:
       - alert: WorkerPassStale
-        expr: |
-          (time() - boe_worker_last_success_timestamp_seconds) > 300
+        expr: (time() - boe_worker_last_success_timestamp_seconds{environment="prod"}) > 300
         for: 2m
         labels:
           severity: critical
+          environment: prod
+          component: worker
         annotations:
-          summary: "Worker {{ $labels.worker }} has not completed a pass recently"
-          description: "No successful heartbeat in the last 5 minutes."
+          summary: "Production worker {{ $labels.worker }} has not completed a pass recently"
+          description: "No successful heartbeat in over 5 minutes. Worst normal staleness is under 80s."
+
+      - alert: WorkerPassStale
+        expr: (time() - boe_worker_last_success_timestamp_seconds{environment="dev"}) > 300
+        for: 5m
+        labels:
+          severity: warning
+          environment: dev
+          component: worker
+        annotations:
+          summary: "Development worker {{ $labels.worker }} has not completed a pass recently"
 
       - alert: WorkerPassFailed
-        expr: boe_worker_last_success == 0
+        expr: boe_worker_last_success{environment="prod"} == 0
         for: 1m
         labels:
           severity: critical
+          environment: prod
+          component: worker
         annotations:
-          summary: "Worker {{ $labels.worker }} last pass failed"
+          summary: "Production worker {{ $labels.worker }} last pass failed"
 
+      - alert: WorkerPassFailed
+        expr: boe_worker_last_success{environment="dev"} == 0
+        for: 5m
+        labels:
+          severity: warning
+          environment: dev
+          component: worker
+        annotations:
+          summary: "Development worker {{ $labels.worker }} last pass failed"
+
+  # ── mandate operations ────────────────────────────────────────────────────
+  # AutoPay is ENABLED in dev (PHONEPE_AUTOPAY_ENABLED=true), contrary to older
+  # notes, so these are load-bearing rather than expected-quiet.
+  #
+  # Any non-zero value means an operation has not been reconciled inside the
+  # backend's 24h window. These are genuine application signals and are
+  # deliberately NOT suppressed: MandateSetupStale fired on the first day, was a
+  # true positive, and cleared on its own when the mandate reconciled — which
+  # also proves the resolve path works.
+  #
+  # Warning rather than critical even in prod: the condition is reconciliation
+  # lag over hours, not an outage. It needs attention that day, not that minute.
+  - name: boe-mandates
+    rules:
       - alert: MandateSetupStale
         expr: boe_mandate_setup_stale_count > 0
         for: 15m
         labels:
           severity: warning
+          component: mandate
         annotations:
-          summary: "Mandate setup attempts are not being reconciled"
+          summary: "Mandate setup attempts are not being reconciled ({{ $labels.environment }})"
+          description: "{{ $value }} attempt(s) unchecked for over 24h. Clears when the count returns to 0."
 
       - alert: MandateCollectionStale
         expr: boe_mandate_collection_stale_count > 0
         for: 15m
         labels:
           severity: warning
+          component: mandate
         annotations:
-          summary: "Mandate collection attempts are not being reconciled"
+          summary: "Mandate collection attempts are not being reconciled ({{ $labels.environment }})"
 
       - alert: MandateCancelEscalation
         expr: boe_mandate_cancel_reconciliation_required_count > 0
         for: 10m
         labels:
           severity: warning
+          component: mandate
         annotations:
-          summary: "Mandate cancellation commands require manual reconciliation"
+          summary: "Mandate cancellation commands require manual reconciliation ({{ $labels.environment }})"
 
-  # ── monitoring self-check ─────────────────────────────────────────────────
+  # ── monitoring integrity ──────────────────────────────────────────────────
+  # "Scrape succeeded" and "useful data arrived" are different claims. Every rule
+  # here asserts the second, because the first was true throughout a real
+  # day-long outage of all container metrics.
+  #
+  # These are critical regardless of environment: a blind monitoring pipeline
+  # means every other alert in this file is silently unreliable.
+  - name: boe-monitoring-integrity
+    rules:
+      # The exact failure that occurred: cAdvisor v0.49 could not speak this
+      # host's Docker API, so it reported cgroup paths with no name label and
+      # every container series was dropped by relabeling. up stayed 1 for a day.
+      #
+      # `or vector(0)` is essential — count() over an empty selector returns no
+      # series at all, so a bare `count(...) == 0` can never match. vector(0)
+      # supplies the zero that makes absence expressible.
+      - alert: CadvisorNoContainerMetrics
+        expr: |
+          up{job="cadvisor"} == 1
+            and on()
+          (count(container_last_seen{name=~"boe-.*"}) or vector(0)) == 0
+        for: 10m
+        labels:
+          severity: critical
+          environment: infra
+          component: cadvisor
+        annotations:
+          summary: "cAdvisor is up but reporting no BOE container metrics"
+          description: "The scrape succeeds while producing nothing usable — container alerts are all blind. Check the cAdvisor log for 'docker container factory failed'; a Docker API version mismatch causes exactly this."
+
+      # Same class, application side: the backend answers /metrics but emits no
+      # worker series, so every worker and mandate alert is inert.
+      - alert: BackendUpButNoApplicationMetrics
+        expr: |
+          up{job=~"boe_backend_.*",deploy_state="expected"} == 1
+            unless on(environment)
+          count by (environment) (boe_worker_last_success)
+        for: 15m
+        labels:
+          severity: critical
+          component: backend
+        annotations:
+          summary: "Backend /metrics is reachable but exposes no worker series ({{ $labels.environment }})"
+          description: "WorkerPassStale, WorkerPassFailed and all mandate alerts are inert while this holds."
+
+      # nginx_up is the exporter's own verdict on whether it could read
+      # stub_status. The scrape of the exporter can succeed while this is 0 —
+      # exporter healthy, subject unreachable.
+      - alert: NginxExporterCannotReachNginx
+        expr: nginx_up == 0
+        for: 10m
+        labels:
+          severity: warning
+          environment: infra
+          component: nginx
+        annotations:
+          summary: "nginx_exporter cannot read stub_status"
+          description: "Request and connection metrics are stale. Check that nginx still listens on 172.17.0.1:8080 and that the ufw rule for 172.16.0.0/12 is present."
+
+      - alert: NodeExporterNoFilesystemMetrics
+        expr: |
+          up{job="node"} == 1
+            and on()
+          (count(node_filesystem_size_bytes{mountpoint="/srv/backup"}) or vector(0)) == 0
+        for: 10m
+        labels:
+          severity: critical
+          environment: infra
+          component: host
+        annotations:
+          summary: "node_exporter is up but reporting no /srv/backup filesystem"
+          description: "Every disk alert including BackupDiskMissing depends on this series. Absence here means the disk rules are blind, not that the disk is fine."
+
+      # For when a postgres profile is enabled: exporter answering, database not.
+      # PostgresDown covers pg_up==0; this covers pg_up missing entirely, which
+      # is a broken exporter rather than a down database.
+      - alert: PostgresExporterNoMetrics
+        expr: |
+          up{job=~"postgres_.*",deploy_state="expected"} == 1
+            unless on(environment)
+          pg_up
+        for: 10m
+        labels:
+          severity: critical
+          component: database
+        annotations:
+          summary: "Postgres exporter is up but publishes no pg_up ({{ $labels.environment }})"
+          description: "All three database alerts are inert while this holds."
+
+  # ── self-monitoring ───────────────────────────────────────────────────────
+  - name: boe-self-monitoring
+    rules:
+      # DEAD-MAN SWITCH. Always fires, by design. Its purpose is to be delivered
+      # continuously to an external service that alerts when delivery STOPS —
+      # the only way to detect that Prometheus itself, or the notification path,
+      # has died. A dead Prometheus evaluates no rules and therefore cannot
+      # report its own death; nothing inside this stack can cover that.
+      #
+      # This half is complete. The external half needs a URL — see
+      # docs/operations/alert-receivers.md.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+          environment: infra
+          component: watchdog
+        annotations:
+          summary: "Dead-man switch — this alert always fires"
+          description: "If notifications for this alert stop arriving, the monitoring pipeline is down. Its absence is the signal, not its presence."
+
+      - alert: AlertmanagerDown
+        expr: up{job="alertmanager"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          environment: infra
+          component: alertmanager
+        annotations:
+          summary: "Alertmanager is down"
+          description: "Prometheus is still evaluating rules, but no alert can be routed or delivered."
+
+      - alert: GrafanaDown
+        expr: up{job="grafana"} == 0
+        for: 10m
+        labels:
+          severity: warning
+          environment: infra
+          component: grafana
+        annotations:
+          summary: "Grafana is down"
+          description: "Collection and alerting continue; only the dashboards are unavailable, so this is a warning."
+
+      # A rule that fails to evaluate is silently absent from results. Without
+      # this, a broken expression looks identical to a healthy system.
+      - alert: PrometheusRuleEvaluationFailing
+        expr: increase(prometheus_rule_evaluation_failures_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+          environment: infra
+          component: prometheus
+        annotations:
+          summary: "Prometheus rule evaluation is failing"
+          description: "{{ $value }} failures in 10m on group {{ $labels.rule_group }}. Alerts in that group are not being evaluated."
+
+      - alert: PrometheusConfigReloadFailed
+        expr: prometheus_config_last_reload_successful == 0
+        for: 5m
+        labels:
+          severity: critical
+          environment: infra
+          component: prometheus
+        annotations:
+          summary: "Prometheus configuration reload failed"
+          description: "Prometheus is running the LAST GOOD config, so a shipped change is not in effect. Deploys will look successful."
+
+      - alert: AlertmanagerConfigReloadFailed
+        expr: alertmanager_config_last_reload_successful == 0
+        for: 5m
+        labels:
+          severity: critical
+          environment: infra
+          component: alertmanager
+        annotations:
+          summary: "Alertmanager configuration reload failed"
+          description: "Routing changes are not in effect; the previous routing is still live."
+
+      # Notification delivery is the last link and the one no dashboard shows.
+      - alert: AlertmanagerNotificationsFailing
+        expr: increase(alertmanager_notifications_failed_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+          environment: infra
+          component: alertmanager
+        annotations:
+          summary: "Alertmanager is failing to deliver notifications via {{ $labels.integration }}"
+          description: "Alerts are firing and being routed but not arriving. Credentials or the endpoint are the usual cause."
+
+      - alert: PrometheusNotificationsDropped
+        expr: increase(prometheus_notifications_dropped_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+          environment: infra
+          component: prometheus
+        annotations:
+          summary: "Prometheus is dropping alerts on the way to Alertmanager"
+          description: "The queue to Alertmanager is overflowing or unreachable, so alerts never reach routing."
+
+      - alert: PrometheusTSDBWALCorruption
+        expr: increase(prometheus_tsdb_wal_corruptions_total[1h]) > 0
+        labels:
+          severity: warning
+          environment: infra
+          component: prometheus
+        annotations:
+          summary: "Prometheus TSDB write-ahead-log corruption detected"
+          description: "Recent samples may have been lost. Check disk health on the volume backing prometheus_data."
+
+  # ── meta ──────────────────────────────────────────────────────────────────
   - name: boe-monitoring
     rules:
-      # If scraping itself breaks, every other alert here goes quiet. This is the
-      # alert that tells you the monitoring is lying to you.
+      # Only targets declared expected. This is what stops the three
+      # intentionally-absent targets producing permanent false incidents, while
+      # keeping them genuinely monitored — flip deploy_state to `expected` in
+      # prometheus.yml and this rule starts covering them immediately.
       - alert: ScrapeTargetDown
-        expr: up == 0
+        expr: up{deploy_state="expected"} == 0
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }})"
-          description: "Metrics and alerts from this target are stale."
+          description: "Metrics and alerts from this target are stale. This target is declared expected, so its absence is a fault."
+
+      # The other half of the deploy_state contract: planned targets are still
+      # reported, at a severity that does not notify, so "not deployed yet" stays
+      # visible in Alertmanager and Grafana instead of being invisible.
+      - alert: ScrapeTargetPlannedAbsent
+        expr: up{deploy_state="planned"} == 0
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: "Planned target {{ $labels.job }} is not deployed yet"
+          description: "Expected while {{ $labels.component }} in {{ $labels.environment }} is not running. Set deploy_state=expected in prometheus.yml to make its absence alertable."

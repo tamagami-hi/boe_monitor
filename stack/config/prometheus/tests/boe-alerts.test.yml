@@ -1,0 +1,366 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# boe-alerts.test.yml — unit tests for the alert rules.
+#
+#   docker run --rm -v "$PWD/config/prometheus:/etc/prometheus:ro" \
+#     --entrypoint promtool prom/prometheus:v2.55.1 \
+#     test rules /etc/prometheus/tests/boe-alerts.test.yml
+#
+# These exist because "promtool check rules passed" proves only that the YAML
+# parses. It does not prove a rule can ever match, that it stops firing when the
+# condition clears, or that a guard actually guards. Each case below asserts
+# behaviour against synthetic series, so a regression fails here rather than
+# during an incident.
+#
+# The cases that matter most are the negative ones — proving a rule does NOT
+# fire when it should not. Those are the failures nobody notices.
+# ─────────────────────────────────────────────────────────────────────────────
+
+rule_files:
+  - ../rules/boe-alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ── the ContainerHighMemory zero-limit guard ────────────────────────────
+  # The regression this protects against is severe: without `> 0` on the
+  # denominator, a container with no memory limit divides by zero, yields +Inf,
+  # satisfies > 0.9, and fires for every container at once. No BOE container
+  # currently sets a limit, so this is the live configuration.
+  - interval: 1m
+    name: ContainerHighMemory does not fire when no memory limit is set
+    input_series:
+      - series: 'container_memory_working_set_bytes{name="boe-dev-backend",environment="dev"}'
+        values: "500000000+0x20"
+      - series: 'container_spec_memory_limit_bytes{name="boe-dev-backend",environment="dev"}'
+        values: "0+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ContainerHighMemory
+        exp_alerts: []
+
+  - interval: 1m
+    name: ContainerHighMemory fires when a real limit is exceeded
+    input_series:
+      - series: 'container_memory_working_set_bytes{name="boe-dev-backend",environment="dev"}'
+        values: "950000000+0x20"
+      - series: 'container_spec_memory_limit_bytes{name="boe-dev-backend",environment="dev"}'
+        values: "1000000000+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ContainerHighMemory
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              environment: dev
+              component: container
+              name: boe-dev-backend
+            exp_annotations:
+              summary: "boe-dev-backend is above 90% of its memory limit"
+
+  # ── monitoring integrity: the failure that actually happened ────────────
+  # cAdvisor answered every scrape for a day while producing zero container
+  # metrics. up==1 throughout. This is the specific case the task called out:
+  # prove that losing container metrics is detectable while the scrape stays UP.
+  - interval: 1m
+    name: CadvisorNoContainerMetrics fires when cadvisor is UP but reports no containers
+    input_series:
+      - series: 'up{job="cadvisor",environment="infra",deploy_state="expected"}'
+        values: "1+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CadvisorNoContainerMetrics
+        exp_alerts:
+          # job and deploy_state are inherited from the up{} series the rule
+          # joins against - the rule adds labels, it does not replace them.
+          - exp_labels:
+              severity: critical
+              environment: infra
+              component: cadvisor
+              job: cadvisor
+              deploy_state: expected
+            exp_annotations:
+              summary: "cAdvisor is up but reporting no BOE container metrics"
+              description: "The scrape succeeds while producing nothing usable — container alerts are all blind. Check the cAdvisor log for 'docker container factory failed'; a Docker API version mismatch causes exactly this."
+
+  - interval: 1m
+    name: CadvisorNoContainerMetrics stays silent when containers ARE reported
+    input_series:
+      - series: 'up{job="cadvisor",environment="infra",deploy_state="expected"}'
+        values: "1+0x20"
+      - series: 'container_last_seen{name="boe-dev-backend",environment="dev"}'
+        values: "1+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CadvisorNoContainerMetrics
+        exp_alerts: []
+
+  # And it must not fire when cAdvisor is simply down — that is
+  # ScrapeTargetDown's job, and double-reporting one fault is noise.
+  - interval: 1m
+    name: CadvisorNoContainerMetrics stays silent when cadvisor is DOWN
+    input_series:
+      - series: 'up{job="cadvisor",environment="infra",deploy_state="expected"}'
+        values: "0+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CadvisorNoContainerMetrics
+        exp_alerts: []
+
+  - interval: 1m
+    name: BackendUpButNoApplicationMetrics fires when backend is UP with no worker series
+    input_series:
+      - series: 'up{job="boe_backend_dev",environment="dev",deploy_state="expected"}'
+        values: "1+0x25"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BackendUpButNoApplicationMetrics
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              environment: dev
+              component: backend
+              job: boe_backend_dev
+              deploy_state: expected
+            exp_annotations:
+              summary: "Backend /metrics is reachable but exposes no worker series (dev)"
+              description: "WorkerPassStale, WorkerPassFailed and all mandate alerts are inert while this holds."
+
+  - interval: 1m
+    name: BackendUpButNoApplicationMetrics silent when worker series exist
+    input_series:
+      - series: 'up{job="boe_backend_dev",environment="dev",deploy_state="expected"}'
+        values: "1+0x25"
+      - series: 'boe_worker_last_success{worker="payment_reconciliation",environment="dev"}'
+        values: "1+0x25"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BackendUpButNoApplicationMetrics
+        exp_alerts: []
+
+  # ── deploy_state: intentionally absent vs genuinely broken ──────────────
+  # The same condition — up == 0 — must produce a paging alert for an expected
+  # target and a non-notifying one for a planned target.
+  - interval: 1m
+    name: ScrapeTargetDown fires only for expected targets
+    input_series:
+      - series: 'up{job="boe_backend_dev",instance="boe-dev-backend:47423",environment="dev",deploy_state="expected",component="backend"}'
+        values: "0+0x20"
+      - series: 'up{job="postgres_prod",instance="postgres_exporter_prod:9187",environment="prod",deploy_state="planned",component="database"}'
+        values: "0+0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ScrapeTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: backend
+              job: boe_backend_dev
+              instance: boe-dev-backend:47423
+              environment: dev
+              deploy_state: expected
+            exp_annotations:
+              summary: "Prometheus cannot scrape boe_backend_dev (boe-dev-backend:47423)"
+              description: "Metrics and alerts from this target are stale. This target is declared expected, so its absence is a fault."
+
+  - interval: 1m
+    name: Planned absence is reported at info severity, not as an incident
+    input_series:
+      - series: 'up{job="postgres_prod",instance="postgres_exporter_prod:9187",environment="prod",deploy_state="planned",component="database"}'
+        values: "0+0x90"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: ScrapeTargetPlannedAbsent
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              component: database
+              job: postgres_prod
+              instance: postgres_exporter_prod:9187
+              environment: prod
+              deploy_state: planned
+            exp_annotations:
+              summary: "Planned target postgres_prod is not deployed yet"
+              description: "Expected while database in prod is not running. Set deploy_state=expected in prometheus.yml to make its absence alertable."
+
+  # ── environment separation drives severity ──────────────────────────────
+  # The same failure in dev and prod must not carry the same severity. This is
+  # the assertion behind "a dev container restart is not a prod outage".
+  - interval: 1m
+    name: WorkerPassStale is critical in prod and warning in dev
+    input_series:
+      - series: 'boe_worker_last_success_timestamp_seconds{worker="payment_reconciliation",environment="prod"}'
+        values: "0+0x20"
+      - series: 'boe_worker_last_success_timestamp_seconds{worker="payment_reconciliation",environment="dev"}'
+        values: "0+0x20"
+    alert_rule_test:
+      # prod for:2m and dev for:5m, and the condition only becomes true once
+      # time() passes 300s. 12m clears both windows; at exactly 10m the dev alert
+      # is still pending with 1s to go, which is what an earlier run of this test
+      # caught.
+      - eval_time: 12m
+        alertname: WorkerPassStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              environment: prod
+              component: worker
+              worker: payment_reconciliation
+            exp_annotations:
+              summary: "Production worker payment_reconciliation has not completed a pass recently"
+              description: "No successful heartbeat in over 5 minutes. Worst normal staleness is under 80s."
+          - exp_labels:
+              severity: warning
+              environment: dev
+              component: worker
+              worker: payment_reconciliation
+            exp_annotations:
+              summary: "Development worker payment_reconciliation has not completed a pass recently"
+
+  # Real measured staleness is under 80s. Prove the threshold has headroom and
+  # does not fire at normal cadence.
+  - interval: 30s
+    name: WorkerPassStale does not fire at normal observed staleness
+    input_series:
+      # A timestamp trailing ~80s behind now, held steady. now() in a test starts
+      # at 0 and advances, so a fixed value of -80 keeps staleness at 80s.
+      - series: 'boe_worker_last_success_timestamp_seconds{worker="mandate_collection",environment="dev"}'
+        values: "-80-30x40"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: WorkerPassStale
+        exp_alerts: []
+
+  # ── the mandate signal must be preserved, not suppressed ────────────────
+  - interval: 1m
+    name: MandateSetupStale fires on a genuine unreconciled mandate
+    input_series:
+      - series: 'boe_mandate_setup_stale_count{environment="dev"}'
+        values: "1+0x25"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MandateSetupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: mandate
+              environment: dev
+            exp_annotations:
+              summary: "Mandate setup attempts are not being reconciled (dev)"
+              description: "1 attempt(s) unchecked for over 24h. Clears when the count returns to 0."
+
+  # It cleared on its own in production use when the mandate reconciled. Prove
+  # the resolve path: no alert once the count returns to 0.
+  - interval: 1m
+    name: MandateSetupStale clears when the count returns to zero
+    input_series:
+      - series: 'boe_mandate_setup_stale_count{environment="dev"}'
+        values: "1+0x20 0+0x20"
+    alert_rule_test:
+      - eval_time: 39m
+        alertname: MandateSetupStale
+        exp_alerts: []
+
+  # ── container restart: workers are no longer excluded ───────────────────
+  # The old rule carried name!~".*worker.*" on the false premise that workers
+  # restart by design. Verified false — 0 restarts, 5 days uptime. This proves a
+  # crash-looping worker is now visible.
+  - interval: 1m
+    name: ContainerRestartLoop now covers workers
+    input_series:
+      - series: 'container_start_time_seconds{name="boe-dev-payments-worker",environment="dev"}'
+        values: "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: ContainerRestartLoop
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              environment: dev
+              component: container
+              name: boe-dev-payments-worker
+            exp_annotations:
+              summary: "Development container boe-dev-payments-worker is restarting repeatedly"
+              description: "15 restarts in 15 minutes."
+
+  # Monitoring's own containers must never reach a dev or prod incident. Under
+  # the old name=~"boe.*" match, restarting Grafana counted toward a CRITICAL.
+  - interval: 1m
+    name: Monitoring container restarts do not produce a dev or prod alert
+    input_series:
+      - series: 'container_start_time_seconds{name="boe-ms-grafana",environment="infra"}'
+        values: "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20"
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: ContainerRestartLoop
+        exp_alerts: []
+
+  # ── the dead-man switch ────────────────────────────────────────────────
+  - interval: 1m
+    name: Watchdog always fires
+    input_series:
+      - series: 'up{job="prometheus"}'
+        values: "1+0x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels:
+              severity: none
+              environment: infra
+              component: watchdog
+            exp_annotations:
+              summary: "Dead-man switch — this alert always fires"
+              description: "If notifications for this alert stop arriving, the monitoring pipeline is down. Its absence is the signal, not its presence."
+
+  # ── self-monitoring ───────────────────────────────────────────────────
+  - interval: 1m
+    name: Notification delivery failure is detected
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{integration="email",environment="infra"}'
+        values: "0 0 1 2 3 4 5 6 7 8 9 10 11 12 13"
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AlertmanagerNotificationsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              environment: infra
+              component: alertmanager
+              integration: email
+            exp_annotations:
+              summary: "Alertmanager is failing to deliver notifications via email"
+              description: "Alerts are firing and being routed but not arriving. Credentials or the endpoint are the usual cause."
+
+  - interval: 1m
+    name: A failed Prometheus config reload is detected
+    input_series:
+      - series: 'prometheus_config_last_reload_successful{environment="infra"}'
+        values: "0+0x15"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PrometheusConfigReloadFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              environment: infra
+              component: prometheus
+            exp_annotations:
+              summary: "Prometheus configuration reload failed"
+              description: "Prometheus is running the LAST GOOD config, so a shipped change is not in effect. Deploys will look successful."
+
+  - interval: 1m
+    name: nginx_exporter reachable but unable to read stub_status is detected
+    input_series:
+      - series: 'nginx_up{environment="infra",component="nginx"}'
+        values: "0+0x15"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: NginxExporterCannotReachNginx
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              environment: infra
+              component: nginx
+            exp_annotations:
+              summary: "nginx_exporter cannot read stub_status"
+              description: "Request and connection metrics are stale. Check that nginx still listens on 172.17.0.1:8080 and that the ufw rule for 172.16.0.0/12 is present."

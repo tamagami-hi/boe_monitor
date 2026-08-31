@@ -4,17 +4,37 @@
 # Shipped to /srv/dev_stack/BOE_APP/monitor_service/config/prometheus/ and
 # mounted read-only into the Prometheus container.
 #
-# WHAT IT CAN AND CANNOT SEE
-#   The backend exposes an internal /metrics endpoint with worker heartbeats,
-#   backlog counts and mandate-operation stale counts. Coverage today is:
-#     • application metrics         → boe_backend_prod / boe_backend_dev
-#     • host metrics                → node_exporter
-#     • container metrics           → cAdvisor (CPU, memory, restarts)
-#     • public reachability + TLS   → blackbox_exporter
-#     • nginx connection counts     → nginx stub_status
-#     • database internals          → postgres_exporter (optional profiles)
-#   The /metrics route is restricted to internal addresses; the scrape targets
-#   below hit the docker bridge gateway so the endpoint stays off the public net.
+# ── TWO TARGET LABELS CARRY THE WHOLE ALERTING POLICY ───────────────────────
+#
+# environment: dev | prod | infra | landing
+#   Drives severity and routing. `infra` is shared host and monitoring-stack
+#   scope — it is neither dev nor prod, and forcing it into one of them would
+#   either page for a dev-only problem or hide a host-wide one. `landing` is the
+#   separate boe_landing stack, observed but deliberately not alerted on: it is
+#   not this repository's to own.
+#
+# deploy_state: expected | planned
+#   The mechanism for "intentionally absent" versus "should be running and is
+#   DOWN". Nothing is silenced or removed — ScrapeTargetDown simply only
+#   considers deploy_state="expected". Flipping a target to `expected` is what
+#   declares it live, and its absence becomes alertable from that moment.
+#   ScrapeTargetPlannedAbsent still reports the planned ones at info severity so
+#   they stay visible without paging.
+#
+# Both labels are attached at scrape time, so they survive onto `up` and are
+# available even when a target is down — which is exactly when they are needed.
+#
+# ── WHAT IT CAN AND CANNOT SEE ──────────────────────────────────────────────
+#   application metrics         → boe_backend_prod / boe_backend_dev
+#   host metrics                → node_exporter
+#   container metrics           → cAdvisor (needs >= v0.60; see the compose file)
+#   public reachability + TLS   → blackbox_exporter
+#   nginx connections           → nginx_exporter (NOT stub_status directly)
+#   database internals          → postgres_exporter (optional profiles)
+#   the monitoring stack itself → prometheus / alertmanager / grafana jobs
+#
+# There are still no request-rate, latency, status-code or auth-failure series.
+# That needs new emission in boe_app. See docs/known-gaps.md.
 # ─────────────────────────────────────────────────────────────────────────────
 
 global:
@@ -33,10 +53,37 @@ alerting:
         - targets: ["alertmanager:9093"]
 
 scrape_configs:
-  # ── Prometheus itself ─────────────────────────────────────────────────────
+  # ── the monitoring stack itself ───────────────────────────────────────────
+  # Prometheus cannot alert on its own death — a dead Prometheus evaluates
+  # nothing. That gap is covered by the Watchdog rule plus an external dead-man
+  # check; see boe-alerts.yml, group boe-self-monitoring.
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]
+        labels:
+          environment: infra
+          deploy_state: expected
+          component: prometheus
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+        labels:
+          environment: infra
+          deploy_state: expected
+          component: alertmanager
+
+  # Grafana serves under /grafana/ because GF_SERVER_SERVE_FROM_SUB_PATH is set,
+  # which moves its metrics endpoint too. /metrics returns nothing here; the real
+  # path is /grafana/metrics. Verified: 891 grafana_* series.
+  - job_name: grafana
+    metrics_path: /grafana/metrics
+    static_configs:
+      - targets: ["grafana:3000"]
+        labels:
+          environment: infra
+          deploy_state: expected
+          component: grafana
 
   # ── host ──────────────────────────────────────────────────────────────────
   - job_name: node
@@ -44,13 +91,21 @@ scrape_configs:
       - targets: ["node_exporter:9100"]
         labels:
           instance: beonedge-vps
+          environment: infra
+          deploy_state: expected
+          component: host
 
   # ── containers ────────────────────────────────────────────────────────────
   # cAdvisor emits a very high-cardinality set; keep only what the dashboards
-  # use, or the TSDB grows far faster than the retention window suggests.
+  # and rules use, or the TSDB grows far faster than the retention window
+  # suggests.
   - job_name: cadvisor
     static_configs:
       - targets: ["cadvisor:8080"]
+        labels:
+          environment: infra
+          deploy_state: expected
+          component: cadvisor
     metric_relabel_configs:
       - source_labels: [__name__]
         regex: "container_(cpu_usage_seconds_total|memory_usage_bytes|memory_working_set_bytes|spec_memory_limit_bytes|network_receive_bytes_total|network_transmit_bytes_total|fs_usage_bytes|last_seen|start_time_seconds|tasks_state)"
@@ -59,56 +114,83 @@ scrape_configs:
       # ContainerHighMemory permanently inert — it divides working set by the
       # limit, and the limit was being dropped before it reached the TSDB.
       #
-      # Note it is 0 for every boe-dev-* container today, because none of them set
-      # a memory limit. The alert guards against that explicitly rather than
-      # dividing by zero; see boe-alerts.yml.
+      # It is 0 for every boe container today, because none set a memory limit.
+      # The alert guards against that explicitly rather than dividing by zero.
       #
       # Drop the noisy per-container-id series with no name label.
       - source_labels: [name]
         regex: "^$"
         action: drop
 
+      # Derive `environment` from the container name, overwriting the job-level
+      # `infra`. Without this every container alert would be indistinguishable
+      # between a dev container and the production backend, and severity could
+      # not differ. `replace` is a no-op when the regex does not match, so the
+      # order here is a fallthrough: dev, prod, monitoring, landing.
+      - source_labels: [name]
+        regex: "boe-dev-.*"
+        target_label: environment
+        replacement: dev
+      - source_labels: [name]
+        regex: "boe-prod-.*"
+        target_label: environment
+        replacement: prod
+      # The monitoring stack's own containers. Kept separate so restarting
+      # Grafana can never contribute to a dev or prod incident — which the
+      # previous name=~"boe.*" match allowed, and did.
+      - source_labels: [name]
+        regex: "boe-ms-.*"
+        target_label: environment
+        replacement: infra
+      - source_labels: [name]
+        regex: "boe-(landing|payment-service).*"
+        target_label: environment
+        replacement: landing
+
   # ── nginx ─────────────────────────────────────────────────────────────────
   # Scraped via nginx_exporter, NOT stub_status directly. stub_status emits plain
   # text, not Prometheus exposition format, so pointing Prometheus at it fails
-  # with `strconv.ParseFloat: parsing "connections:": invalid syntax`. That is what
-  # the original job did, and it was unfixable by networking changes alone.
+  # with `strconv.ParseFloat: parsing "connections:": invalid syntax`.
   #
-  # The exporter reaches stub_status on the host at 172.17.0.1:8080; see the
-  # nginx_exporter service in the compose file for the two host-side
-  # prerequisites.
+  # nginx is host-wide and fronts dev, prod and landing alike, so it is `infra`.
   - job_name: nginx
     static_configs:
       - targets: ["nginx_exporter:9113"]
+        labels:
+          environment: infra
+          deploy_state: expected
+          component: nginx
 
   # ── external reachability, TLS expiry, response time ──────────────────────
+  # Split into per-environment static_configs so each probe carries its own
+  # environment. A single flat target list cannot express that, which is why the
+  # old endpoint rules had to hard-code hostname regexes instead of matching on
+  # labels.
+  #
+  # admin.beonedge.in and dev-admin.beonedge.in are absent because they DO NOT
+  # EXIST and are not meant to. boe_app's admin.tailscale.conf: "There is no
+  # public admin domain". Probing them fired a permanent, unresolvable critical.
+  #
+  # Grafana is not probed either: its vhost allows only the Tailscale CGNAT
+  # range, so this exporter would get a permanent 403 — and http_2xx counts 403
+  # as success, so the target would read healthy while proving nothing.
   - job_name: blackbox_https
     metrics_path: /probe
     params:
       module: [http_2xx]
     static_configs:
-      - targets:
-          # beonedge.in is intentionally absent: the marketing site is a separate
-          # application on separate infrastructure (AWS) and is not this stack's
-          # to monitor. It only posts signups to /api/newuser.
-          #
-          # admin.beonedge.in and dev-admin.beonedge.in are absent because THEY DO
-          # NOT EXIST AND ARE NOT MEANT TO. boe_app's admin.tailscale.conf states
-          # it plainly: "There is no public admin domain — no admin.beonedge.in, no
-          # dev-admin.beonedge.in — so this vhost is the single browser door to the
-          # console." Confirmed on the VPS: both have no DNS record at all.
-          #
-          # They were in this list originally, and the cost was not theoretical:
-          # ProductionEndpointDown fired CRITICAL, permanently, on a hostname that
-          # will never resolve. A critical alert that can never clear is how a team
-          # learns to ignore critical alerts.
-          #
-          # The admin console lives on the tailnet MagicDNS name. It is not probed
-          # either: the vhost allows only the Tailscale CGNAT range, so this
-          # exporter would get a permanent 403 — and http_2xx counts 403 as
-          # success, so the probe would report healthy while proving nothing.
-          - https://app.beonedge.in
-          - https://dev-app.beonedge.in
+      - targets: ["https://app.beonedge.in"]
+        labels:
+          environment: prod
+          # prod_release is not deployed, so this currently answers 502. It flips
+          # to `expected` when prod ships.
+          deploy_state: planned
+          component: app_frontend
+      - targets: ["https://dev-app.beonedge.in"]
+        labels:
+          environment: dev
+          deploy_state: expected
+          component: app_frontend
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -117,26 +199,26 @@ scrape_configs:
       - target_label: __address__
         replacement: blackbox_exporter:9115
 
-  # ── application health, probed from inside the host ───────────────────────
+  # ── application readiness, probed over the internal network ───────────────
   # /health/ready is deliberately not public (nginx denies it), so it is probed
-  # over the application stacks' internal networks, by container name.
-  #
-  # Not 172.17.0.1 for the same reason as the metrics jobs above — that form timed
-  # out. Verified by name on the VPS: HTTP 200 with
-  # {"status":"ready","checks":{"database":true,...}}.
-  #
-  # ProductionBackendNotReady matches instance=~".*47413.*", which the prod target
-  # below still satisfies, so that rule needs no change.
+  # by container name over the application stack's internal network.
   - job_name: blackbox_health
     metrics_path: /probe
     params:
       module: [http_2xx]
     static_configs:
-      - targets:
-          - http://boe-prod-backend:47413/health/ready   # prod backend
-          - http://boe-dev-backend:47423/health/ready    # dev backend
+      - targets: ["http://boe-prod-backend:47413/health/ready"]
         labels:
           probe: readiness
+          environment: prod
+          deploy_state: planned
+          component: backend
+      - targets: ["http://boe-dev-backend:47423/health/ready"]
+        labels:
+          probe: readiness
+          environment: dev
+          deploy_state: expected
+          component: backend
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
@@ -150,34 +232,40 @@ scrape_configs:
     static_configs:
       - targets: ["postgres_exporter_prod:9187"]
         labels:
-          environment: production
+          environment: prod
+          deploy_state: planned
+          component: database
 
   - job_name: postgres_dev
     static_configs:
       - targets: ["postgres_exporter_dev:9187"]
         labels:
-          environment: development
+          environment: dev
+          deploy_state: planned
+          component: database
 
   # ── application metrics ───────────────────────────────────────────────────
   # Keep it on the internal network only — an unauthenticated metrics endpoint
   # must never be public (plan §25.1).
   #
-  # Targets are CONTAINER NAMES over the application stacks' internal networks,
-  # not 172.17.0.1. The bridge-gateway form could not connect: both backends
-  # publish 127.0.0.1:<port>, and a container cannot reach host loopback. Reaching
-  # the container directly also puts the source address inside the /metrics
-  # allowlist (172.19.0.x on boe_dev_internal). Verified on the VPS: HTTP 200 with
-  # real series, where the 172.17.0.1 form timed out.
+  # Targets are CONTAINER NAMES, not 172.17.0.1. The bridge-gateway form could
+  # not connect: both backends publish 127.0.0.1:<port>, and a container cannot
+  # reach host loopback. Reaching the container directly also puts the source
+  # address inside the /metrics allowlist (172.19.0.x on boe_dev_internal).
   - job_name: boe_backend_prod
     metrics_path: /metrics
     static_configs:
       - targets: ["boe-prod-backend:47413"]
         labels:
-          environment: production
+          environment: prod
+          deploy_state: planned
+          component: backend
 
   - job_name: boe_backend_dev
     metrics_path: /metrics
     static_configs:
       - targets: ["boe-dev-backend:47423"]
         labels:
-          environment: development
+          environment: dev
+          deploy_state: expected
+          component: backend

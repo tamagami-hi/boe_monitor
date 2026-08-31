@@ -1,48 +1,155 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # alertmanager.yml — alert routing.
 #
-# Ships with a null receiver so the monitoring stack deploys and runs before any
-# notification channel exists. Alerts are visible in Grafana and the Alertmanager
-# UI immediately; wire a real receiver when you are ready.
+# ── ROUTING IS COMPLETE; DELIVERY IS NOT ────────────────────────────────────
+# Every route, matcher, group, timing and inhibition below is live and testable
+# today. What is missing is credentials, so each receiver is defined as a no-op
+# with its real notifier configuration written out and commented directly beneath
+# it. Filling one in is a paste, not a redesign.
 #
-# Secrets (SMTP password, Telegram token, Slack webhook) must never be written
-# in this shipped file. Keep configured values in monitor_service/.env and wire
-# them through Compose or an Alertmanager *_file option before enabling a
-# receiver.
+# This shape was chosen deliberately over leaving a single null receiver: routing
+# bugs are far easier to find now, against a working tree, than later while
+# chasing a missed page. `amtool config routes test` can prove which receiver an
+# alert reaches without sending anything.
+#
+# See docs/operations/alert-receivers.md for exactly what is needed.
+#
+# ── THE HIERARCHY ───────────────────────────────────────────────────────────
+#   environment → severity → component → receiver
+#
+#   Watchdog              → watchdog        every 1m, never grouped away
+#   severity=info|none    → silent-info     visible in the UI, no notification
+#   environment=landing   → silent-info     boe_landing is not ours to page for
+#   infra + critical      → infra-critical  blinds or breaks BOTH environments
+#   infra + other         → infra-warning
+#   prod + critical       → prod-critical   fastest path in the file
+#   prod + other          → prod-warning
+#   dev + anything        → dev             batched, slow repeat
+#
+# Order matters: Alertmanager takes the FIRST matching route. Watchdog is first
+# so it can never be captured by an infra rule, and info is second so nothing
+# noisy reaches a paging receiver.
+#
+# Secrets (SMTP password, Telegram token, webhook URL) must never be written in
+# this shipped file — it is world-readable in the repository. Use the *_file
+# options and mount the secret, or put it in monitor_service/.env and wire it
+# through compose.
 # ─────────────────────────────────────────────────────────────────────────────
 
 global:
   resolve_timeout: 5m
 
 route:
-  receiver: null-receiver
-  group_by: ["alertname", "severity", "environment"]
-  # Wait briefly before the first notification so a burst of related alerts
-  # (a stack going down takes several endpoints with it) arrives as one message.
+  # Catch-all. Anything reaching here has no environment label, which is a rule
+  # authoring bug rather than a real condition — so it must not be silent
+  # forever, but it must not page either.
+  receiver: default-unrouted
+  group_by: ["alertname", "environment", "component"]
   group_wait: 45s
   group_interval: 5m
   repeat_interval: 4h
 
   routes:
-    # Critical production alerts: notify fast, repeat often.
+    # ── dead-man switch ─────────────────────────────────────────────────────
+    # Must be first: it always fires, and its VALUE is the steady delivery. A
+    # 1m repeat with no grouping delay is what lets an external service notice
+    # that delivery stopped. Grouping it with anything else would blunt that.
     - matchers:
-        - severity = "critical"
-      receiver: null-receiver
-      group_wait: 15s
-      repeat_interval: 1h
+        - alertname = "Watchdog"
+      receiver: watchdog
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1m
       continue: false
 
-    # Development warnings are informational; batch them.
+    # ── visible but non-notifying ───────────────────────────────────────────
+    # severity=info is the deploy_state="planned" channel: intentionally absent
+    # services stay visible in Alertmanager and Grafana without paging anyone.
     - matchers:
-        - environment = "development"
-        - severity = "warning"
-      receiver: null-receiver
-      group_wait: 5m
+        - severity =~ "info|none"
+      receiver: silent-info
+      group_interval: 1h
       repeat_interval: 24h
 
+    # The boe_landing stack shares the host and is observed by cAdvisor, but it
+    # is not this repository's to own. Routed rather than filtered so it is
+    # visible if someone goes looking.
+    - matchers:
+        - environment = "landing"
+      receiver: silent-info
+      group_interval: 1h
+      repeat_interval: 24h
+
+    # ── shared infrastructure ───────────────────────────────────────────────
+    # Critical infra is treated as urgently as prod on purpose: a full disk, a
+    # dead Alertmanager or a blind cAdvisor takes out dev AND prod together, and
+    # the monitoring-integrity alerts land here.
+    - matchers:
+        - environment = "infra"
+        - severity = "critical"
+      receiver: infra-critical
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 2h
+
+    - matchers:
+        - environment = "infra"
+      receiver: infra-warning
+      group_wait: 2m
+      group_interval: 15m
+      repeat_interval: 12h
+
+    # ── production ──────────────────────────────────────────────────────────
+    # Service, data, payment and database failures. Shortest waits in the file;
+    # a severe production failure must not be delayed by batching.
+    - matchers:
+        - environment = "prod"
+        - severity = "critical"
+      receiver: prod-critical
+      group_wait: 15s
+      group_interval: 2m
+      repeat_interval: 1h
+
+    - matchers:
+        - environment = "prod"
+      receiver: prod-warning
+      group_wait: 1m
+      group_interval: 10m
+      repeat_interval: 6h
+
+    # ── development ─────────────────────────────────────────────────────────
+    # Batched hard and repeated rarely. Dev is expected to break; it should be
+    # reviewable, not interruptive. Note there is no dev+critical branch — the
+    # rule file does not assign critical to dev, so one cannot arrive.
+    - matchers:
+        - environment = "dev"
+      receiver: dev
+      group_wait: 5m
+      group_interval: 30m
+      repeat_interval: 24h
+
+# ── inhibition ──────────────────────────────────────────────────────────────
+# One underlying failure should produce one notification. Without these, a single
+# cAdvisor outage produces an alert per container and the actual cause is buried
+# in the noise it created.
 inhibit_rules:
-  # If a whole endpoint is down, suppress the derived alerts it causes. Without
-  # this, one outage produces a dozen notifications and the real cause is buried.
+  # The most important one here. If cAdvisor stops reporting, EVERY container
+  # disappears at once and ContainerAbsent would fire for all of them. The
+  # integrity alert is the cause; the rest are symptoms.
+  - source_matchers:
+      - alertname = "CadvisorNoContainerMetrics"
+    target_matchers:
+      - component = "container"
+
+  # Same shape on the application side: if the backend publishes no worker
+  # series, every worker and mandate alert is meaningless rather than resolved.
+  - source_matchers:
+      - alertname = "BackendUpButNoApplicationMetrics"
+    target_matchers:
+      - component =~ "worker|mandate"
+    equal: ["environment"]
+
+  # A whole endpoint being down explains its own readiness failure.
   - source_matchers:
       - alertname = "ProductionEndpointDown"
     target_matchers:
@@ -50,41 +157,99 @@ inhibit_rules:
     equal: ["environment"]
 
   - source_matchers:
+      - alertname = "DevelopmentEndpointDown"
+    target_matchers:
+      - alertname = "DevelopmentBackendNotReady"
+    equal: ["environment"]
+
+  # A down database explains its own connection and deadlock symptoms.
+  - source_matchers:
       - alertname = "PostgresDown"
     target_matchers:
       - alertname =~ "Postgres(ConnectionsHigh|Deadlocks)"
     equal: ["environment"]
 
-  # A critical alert supersedes the warning-level version of the same thing.
+  # An exporter publishing nothing explains the silence of everything downstream.
+  - source_matchers:
+      - alertname = "PostgresExporterNoMetrics"
+    target_matchers:
+      - alertname =~ "Postgres(Down|ConnectionsHigh|Deadlocks)"
+    equal: ["environment"]
+
+  # A container that has vanished cannot also be usefully reported as restarting
+  # or over its memory limit.
+  - source_matchers:
+      - alertname = "ContainerAbsent"
+    target_matchers:
+      - alertname =~ "ContainerRestartLoop|ContainerHighMemory"
+    equal: ["environment", "name"]
+
+  # A critical supersedes the warning-level version of the same thing.
   - source_matchers:
       - severity = "critical"
     target_matchers:
       - severity = "warning"
-    equal: ["alertname", "instance"]
+    equal: ["alertname", "environment", "instance"]
 
+# ── receivers ───────────────────────────────────────────────────────────────
+# All no-op until credentials exist. Names and routing are final, so wiring one
+# up later changes nothing above this line.
 receivers:
-  - name: null-receiver
+  # Reaching this means an alert carried no environment label — a rule bug.
+  - name: default-unrouted
 
-  # ── example receivers — configure one, then point `route.receiver` at it ───
+  # Non-notifying by design. Alerts still appear in the Alertmanager UI and in
+  # Grafana via the boe-alertmanager datasource.
+  - name: silent-info
+
+  # ── prod-critical — service / data / payment / database failure ──────────
+  # The one receiver worth configuring first.
+  - name: prod-critical
+    # email_configs:
+    #   - to: ops@beonedge.in
+    #     from: alerts@beonedge.in
+    #     smarthost: email-smtp.<region>.amazonaws.com:587
+    #     auth_username: <SES SMTP username>
+    #     auth_password_file: /run/secrets/ses_smtp_password
+    #     send_resolved: true
+    #     headers:
+    #       Subject: '[PROD CRITICAL] {{ .CommonLabels.alertname }}'
+    #
+    # Telegram is the lower-friction option — one bot token, no domain identity
+    # or SMTP verification:
+    # telegram_configs:
+    #   - bot_token_file: /run/secrets/telegram_token
+    #     chat_id: <numeric chat id, negative for groups>
+    #     send_resolved: true
+    #     parse_mode: HTML
+
+  - name: prod-warning
+    # email_configs / telegram_configs — same shape, quieter destination.
+
+  # ── infra — host and monitoring-pipeline problems ───────────────────────
+  # Deliberately a separate receiver from prod even though infra-critical is
+  # treated as urgently. Distinguishing "the product is broken" from "the box or
+  # the monitoring is broken" is worth one extra receiver.
+  - name: infra-critical
+  - name: infra-warning
+
+  # ── dev — batched, reviewable, never urgent ─────────────────────────────
+  - name: dev
+
+  # ── watchdog — the dead-man switch ─────────────────────────────────────
+  # This must go to something that alerts on SILENCE, not on receipt. A normal
+  # email or chat receiver is the wrong tool: it would just deliver a message
+  # every minute forever and prove nothing.
   #
-  # Email. Wire a secret from monitor_service/.env before enabling this receiver:
+  # Use a heartbeat service — Healthchecks.io, Dead Man's Snitch, Better Stack —
+  # which pages when a ping fails to arrive:
   #
-  # - name: email
-  #   email_configs:
-  #     - to: ops@beonedge.in
-  #       from: alerts@beonedge.in
-  #       smarthost: smtp.example.com:587
-  #       auth_username: alerts@beonedge.in
-  #       auth_password_file: /run/secrets/smtp_password
-  #       send_resolved: true
+  # webhook_configs:
+  #   - url: https://hc-ping.com/<uuid>
+  #     send_resolved: false
   #
-  # Telegram:
-  #
-  # - name: telegram
-  #   telegram_configs:
-  #     - bot_token_file: /run/secrets/telegram_token
-  #       chat_id: -1000000000000
-  #       send_resolved: true
-  #
-  # Never inline a token here. Never include user data or secrets in an alert
-  # body — alert notifications travel over third-party infrastructure.
+  # Until that URL exists, the Watchdog rule fires and routes correctly but
+  # nothing is watching for its absence, so a total Prometheus failure is still
+  # undetectable from outside. That is the one self-monitoring gap this stack
+  # cannot close on its own.
+  - name: watchdog
