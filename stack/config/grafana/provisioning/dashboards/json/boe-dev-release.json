@@ -2,20 +2,35 @@
   "uid": "boe-dev-release",
   "title": "BOE dev_release",
   "description": "Operational view of the boe_app development stack. Every panel is backed by a series confirmed present in Prometheus; nothing here is aspirational. Panels reading 'No data' mean the underlying scrape is failing, not that the panel is wrong.",
-  "tags": ["boe", "dev_release"],
+  "tags": [
+    "boe",
+    "dev_release"
+  ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": false,
   "refresh": "30s",
-  "time": { "from": "now-6h", "to": "now" },
-  "templating": { "list": [] },
-  "annotations": { "list": [] },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "annotations": {
+    "list": []
+  },
   "panels": [
     {
       "type": "row",
       "title": "Workers — the signal that matters most",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
       "collapsed": false,
       "panels": []
     },
@@ -23,8 +38,16 @@
       "type": "stat",
       "title": "Last pass result",
       "description": "1 = the worker's most recent pass succeeded, 0 = it failed. WorkerPassFailed alerts on 0. A worker missing here entirely is worse than one showing 0 — it means no heartbeat is being written at all.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 5, "w": 8, "x": 0, "y": 1 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 1
+      },
       "targets": [
         {
           "refId": "A",
@@ -34,7 +57,13 @@
         }
       ],
       "options": {
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "auto",
@@ -44,10 +73,40 @@
       "fieldConfig": {
         "defaults": {
           "mappings": [
-            { "type": "value", "options": { "0": { "text": "FAILED", "color": "red", "index": 0 } } },
-            { "type": "value", "options": { "1": { "text": "OK", "color": "green", "index": 1 } } }
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "FAILED",
+                  "color": "red",
+                  "index": 0
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
           ],
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       }
@@ -56,8 +115,16 @@
       "type": "timeseries",
       "title": "Time since last successful pass",
       "description": "WorkerPassStale fires above 300s. The payment worker sleeps to an idle ceiling when no order is in flight, so a sawtooth here is healthy — a monotonic climb is not.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 5, "w": 8, "x": 8, "y": 1 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
       "targets": [
         {
           "refId": "A",
@@ -68,22 +135,54 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 5, "showPoints": "never" },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 5,
+            "showPoints": "never"
+          },
           "thresholds": {
             "mode": "absolute",
-            "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 300 }]
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
           }
         },
         "overrides": []
       },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } }
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     },
     {
       "type": "timeseries",
       "title": "Pass duration",
       "description": "Exposed but unalerted. A duration creeping toward the pass interval is the early warning that passes will start overlapping or falling behind.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 5, "w": 8, "x": 16, "y": 1 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
       "targets": [
         {
           "refId": "A",
@@ -94,18 +193,41 @@
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 5, "showPoints": "never" }
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 5,
+            "showPoints": "never"
+          }
         },
         "overrides": []
       },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } }
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     },
     {
       "type": "timeseries",
       "title": "Queue backlog by queue",
       "description": "Exposed but unalerted — this is the obvious place to add a threshold if queue depth ever matters. Five queues: payment_reconciliation, mandate_reconciliation, setup_dispatch, collection_notify, collection_reconcile.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 6 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
       "targets": [
         {
           "refId": "A",
@@ -116,25 +238,76 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never", "stacking": { "mode": "none" } }
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
         },
         "overrides": []
       },
-      "options": { "legend": { "displayMode": "table", "placement": "right", "showLegend": true, "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } }
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     },
     {
       "type": "stat",
       "title": "Mandate reconciliation health",
       "description": "AutoPay is ENABLED in dev (PHONEPE_AUTOPAY_ENABLED=true), so these are load-bearing. Any non-zero value means an operation is not being reconciled inside the backend's 24h window and has a warning alert attached.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 6 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
       "targets": [
-        { "refId": "A", "expr": "boe_mandate_setup_stale_count{environment=\"dev\"}", "legendFormat": "setup stale", "instant": true },
-        { "refId": "B", "expr": "boe_mandate_collection_stale_count{environment=\"dev\"}", "legendFormat": "collection stale", "instant": true },
-        { "refId": "C", "expr": "boe_mandate_cancel_reconciliation_required_count{environment=\"dev\"}", "legendFormat": "cancel needs reconciliation", "instant": true }
+        {
+          "refId": "A",
+          "expr": "boe_mandate_setup_stale_count{environment=\"dev\"}",
+          "legendFormat": "setup stale",
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "expr": "boe_mandate_collection_stale_count{environment=\"dev\"}",
+          "legendFormat": "collection stale",
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "expr": "boe_mandate_cancel_reconciliation_required_count{environment=\"dev\"}",
+          "legendFormat": "cancel needs reconciliation",
+          "instant": true
+        }
       ],
       "options": {
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "colorMode": "background",
         "graphMode": "area",
         "textMode": "auto",
@@ -143,7 +316,19 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }] }
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       }
@@ -151,7 +336,12 @@
     {
       "type": "row",
       "title": "Containers — dev_release only",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 12 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
       "collapsed": false,
       "panels": []
     },
@@ -159,8 +349,16 @@
       "type": "timeseries",
       "title": "CPU by container",
       "description": "Cores used, from cAdvisor's cgroup reads. Requires cAdvisor >= v0.60 — older builds could not talk to this host's Docker API and emitted no name label at all, which silently dropped every container series.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 13 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 13
+      },
       "targets": [
         {
           "refId": "A",
@@ -171,18 +369,45 @@
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
-          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "never" }
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
         },
         "overrides": []
       },
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } }
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     },
     {
       "type": "timeseries",
       "title": "Memory working set by container",
       "description": "Working set, not RSS — this is what the kernel would need to keep resident. ContainerHighMemory alerts at 90% of the container's limit.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 13 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 13
+      },
       "targets": [
         {
           "refId": "A",
@@ -193,18 +418,45 @@
       "fieldConfig": {
         "defaults": {
           "unit": "bytes",
-          "custom": { "drawStyle": "line", "lineWidth": 1, "fillOpacity": 10, "showPoints": "never" }
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
         },
         "overrides": []
       },
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } }
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     },
     {
       "type": "timeseries",
       "title": "Restarts in 15m",
       "description": "Counts changes in container start time. ContainerRestartLoop alerts above 3 in 15 minutes, excluding workers — they exit and restart by design, so a steady low count on *-worker is normal.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 13 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 13
+      },
       "targets": [
         {
           "refId": "A",
@@ -215,17 +467,49 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "custom": { "drawStyle": "bars", "lineWidth": 1, "fillOpacity": 60, "showPoints": "never" },
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 4 }] }
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 4
+              }
+            ]
+          }
         },
         "overrides": []
       },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } }
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
     },
     {
       "type": "row",
       "title": "Reachability and edge",
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 20 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      },
       "collapsed": false,
       "panels": []
     },
@@ -233,11 +517,31 @@
       "type": "stat",
       "title": "dev-app.beonedge.in",
       "description": "Blackbox probe from outside, over HTTPS, validating the certificate. This is the only check that catches a broken nginx config or a certificate that renewed on disk but was never reloaded.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 21 },
-      "targets": [{ "refId": "A", "expr": "probe_success{instance=\"https://dev-app.beonedge.in\"}", "instant": true }],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 21
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "probe_success{instance=\"https://dev-app.beonedge.in\"}",
+          "instant": true
+        }
+      ],
       "options": {
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "auto"
@@ -245,10 +549,40 @@
       "fieldConfig": {
         "defaults": {
           "mappings": [
-            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red", "index": 0 } } },
-            { "type": "value", "options": { "1": { "text": "UP", "color": "green", "index": 1 } } }
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red",
+                  "index": 0
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "UP",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
           ],
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       }
@@ -257,11 +591,31 @@
       "type": "stat",
       "title": "dev backend readiness",
       "description": "/health/ready on boe-dev-backend, probed over the internal network. 200 only — a 503 counts as a failed probe, which is the point.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 21 },
-      "targets": [{ "refId": "A", "expr": "probe_success{instance=~\".*boe-dev-backend.*health/ready\"}", "instant": true }],
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 21
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "probe_success{instance=~\".*boe-dev-backend.*health/ready\"}",
+          "instant": true
+        }
+      ],
       "options": {
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "auto"
@@ -269,10 +623,40 @@
       "fieldConfig": {
         "defaults": {
           "mappings": [
-            { "type": "value", "options": { "0": { "text": "NOT READY", "color": "red", "index": 0 } } },
-            { "type": "value", "options": { "1": { "text": "READY", "color": "green", "index": 1 } } }
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "NOT READY",
+                  "color": "red",
+                  "index": 0
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "READY",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
           ],
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
         },
         "overrides": []
       }
@@ -281,8 +665,16 @@
       "type": "stat",
       "title": "TLS expiry",
       "description": "Days until the earliest certificate in the chain expires, measured externally. Certbot renews at 30 days; a warning fires below 21 and a critical below 7.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 21 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 21
+      },
       "targets": [
         {
           "refId": "A",
@@ -291,7 +683,13 @@
         }
       ],
       "options": {
-        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
         "colorMode": "background",
         "graphMode": "none",
         "textMode": "auto"
@@ -303,10 +701,22 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "color": "red", "value": null },
-              { "color": "orange", "value": 7 },
-              { "color": "yellow", "value": 21 },
-              { "color": "green", "value": 30 }
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 7
+              },
+              {
+                "color": "yellow",
+                "value": 21
+              },
+              {
+                "color": "green",
+                "value": 30
+              }
             ]
           }
         },
@@ -317,44 +727,313 @@
       "type": "timeseries",
       "title": "Probe duration",
       "description": "How long the external probe took. A rising trend here is the earliest available signal of the edge getting slow, since there are no request-latency series from the application yet.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 21 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 21
+      },
       "targets": [
-        { "refId": "A", "expr": "probe_duration_seconds{instance=\"https://dev-app.beonedge.in\"}", "legendFormat": "dev-app" }
+        {
+          "refId": "A",
+          "expr": "probe_duration_seconds{instance=\"https://dev-app.beonedge.in\"}",
+          "legendFormat": "dev-app"
+        }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 10, "showPoints": "never" }
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
         },
         "overrides": []
       },
-      "options": { "legend": { "displayMode": "list", "placement": "bottom", "showLegend": false }, "tooltip": { "mode": "single", "sort": "none" } }
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      }
     },
     {
       "type": "timeseries",
       "title": "nginx connections and request rate — host-wide, not dev-only",
       "description": "stub_status is per-server, not per-vhost, so this covers ALL sites on the host including prod and landing. Useful for saturation, not for attributing traffic to dev_release. Per-vhost or per-status detail is not available from stub_status at all.",
-      "datasource": { "type": "prometheus", "uid": "boe-prometheus" },
-      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 25 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
       "targets": [
-        { "refId": "A", "expr": "nginx_connections_active", "legendFormat": "active connections" },
-        { "refId": "B", "expr": "nginx_connections_waiting", "legendFormat": "waiting" },
-        { "refId": "C", "expr": "rate(nginx_http_requests_total[5m])", "legendFormat": "requests/sec" }
+        {
+          "refId": "A",
+          "expr": "nginx_connections_active",
+          "legendFormat": "active connections"
+        },
+        {
+          "refId": "B",
+          "expr": "nginx_connections_waiting",
+          "legendFormat": "waiting"
+        },
+        {
+          "refId": "C",
+          "expr": "rate(nginx_http_requests_total[5m])",
+          "legendFormat": "requests/sec"
+        }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 5, "showPoints": "never" }
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 5,
+            "showPoints": "never"
+          }
         },
         "overrides": [
           {
-            "matcher": { "id": "byName", "options": "requests/sec" },
-            "properties": [{ "id": "custom.axisPlacement", "value": "right" }, { "id": "unit", "value": "reqps" }]
+            "matcher": {
+              "id": "byName",
+              "options": "requests/sec"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "reqps"
+              }
+            ]
           }
         ]
       },
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } }
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "Target health",
+      "description": "Every configured scrape target. Status encodes deploy_state together with up so intentionally absent services never look like incidents: expected+up=1, expected+down=0, planned+down=2, planned+up=3. Planned targets are shown, not hidden — that is the point. 'UP — flip to expected' means a planned service is now answering and prometheus.yml should be updated so its absence becomes alertable. lastError is deliberately absent: up{} does not carry it and no service was added just for this panel — use the Prometheus API over SSH for that. Prometheus and Alertmanager remain loopback-only and are not proxied.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "boe-prometheus"
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum without(probe) (up{deploy_state=\"expected\"} * 1) or sum without(probe) (up{deploy_state=\"planned\"} + 2)",
+          "instant": true,
+          "format": "table",
+          "legendFormat": ""
+        },
+        {
+          "refId": "B",
+          "expr": "sum without(probe) (scrape_duration_seconds * 1)",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "sum without(probe) (scrape_samples_scraped * 1)",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "job": "Job",
+              "environment": "Environment",
+              "deploy_state": "Deploy state",
+              "component": "Component",
+              "instance": "Instance",
+              "Value #A": "Status",
+              "Value #B": "Scrape duration",
+              "Value #C": "Samples"
+            },
+            "indexByName": {
+              "job": 0,
+              "environment": 1,
+              "deploy_state": 2,
+              "component": 3,
+              "instance": 4,
+              "Value #A": 5,
+              "Value #B": 6,
+              "Value #C": 7
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Status",
+                "desc": false
+              }
+            ]
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "DOWN — INCIDENT",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "UP",
+                        "color": "green",
+                        "index": 1
+                      },
+                      "2": {
+                        "text": "PLANNED / ABSENT",
+                        "color": "blue",
+                        "index": 2
+                      },
+                      "3": {
+                        "text": "UP — flip to expected",
+                        "color": "yellow",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 210
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Scrape duration"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 3
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Samples"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }
