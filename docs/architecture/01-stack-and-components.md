@@ -64,19 +64,35 @@ Named for the project, so they already carry the `boe_monitor` prefix. Metric
 history, Grafana's database and Alertmanager's silences survive a redeploy;
 they are the only state this stack owns.
 
-## No Docker socket, deliberately
+## The Docker socket, and an important correction
 
-`/var/run/docker.sock` is **not** mounted into any container, and must not be.
-Mounting it grants that container root on the host — the isolation between the
-monitoring stack and the application stacks would be decorative.
+The original design note in `boe_app` said `/var/run/docker.sock` is **not** mounted
+into any container, and must not be, because mounting it grants that container root
+on the host. The intent is right and worth keeping. **The claim is not accurate as
+built.**
 
-The consequences are designed around:
+cAdvisor mounts `/var/run:ro`, and that directory *contains* `docker.sock`. The
+read-only flag does not prevent socket communication — verified on the VPS, where
+cAdvisor connected to the daemon and received a reply (the Docker API-version error
+that caused the outage described in
+[`../known-gaps.md`](../known-gaps.md) came *from the daemon*). So cAdvisor does have
+Docker API access.
 
-- Container metrics come from cAdvisor reading cgroup and proc mounts read-only,
-  not from the Docker API.
+That access is also load-bearing: without it cAdvisor cannot map cgroup paths to
+container names, emits no `name` label, and every container metric is dropped. So
+this is not a mount that can simply be removed — container metrics depend on it.
+
+What remains true and worth preserving:
+
+- No container mounts the socket *path* directly, and none should.
+- Container metrics come from cgroup and proc reads, not from Docker API queries for
+  statistics — the API is used for identity resolution.
 - Database backups are host-side systemd jobs, not container jobs.
 
-This is recorded as §30.1 of the deployment plan in `boe_app`.
+If tightening this matters, the options are a socket proxy exposing only the
+container-list endpoint, or accepting cgroup-only metrics without container names.
+Both are real tradeoffs, not cleanups. Recorded as §30.1 of the deployment plan in
+`boe_app`, which should be updated to match what is actually deployed.
 
 ## What this stack does not own
 
@@ -89,8 +105,9 @@ stacks and it is why a "version" here means something different — see
 **No database.** There are no pre-deployment `pg_dump` steps, and nothing to
 restore on rollback beyond configuration.
 
-**No dashboards yet.** Grafana provisioning is wired and expects JSON at
+**Dashboards.** Grafana provisioning is wired and reads JSON from
 `config/grafana/provisioning/dashboards/json/`, with `allowUiUpdates: false` so
-the files stay the source of truth. That directory currently ships **no dashboard
-files**, so a fresh Grafana starts empty. Because UI updates are disabled, a
-dashboard built in the browser and never exported is lost on the next deploy.
+the files stay the source of truth. `boe-dev-release.json` ships there — 16 panels
+covering the dev stack's workers, mandates, containers and edge reachability.
+Because UI updates are disabled, a dashboard built in the browser and never
+exported to that directory is still lost on the next deploy.

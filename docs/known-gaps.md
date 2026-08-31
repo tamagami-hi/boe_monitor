@@ -113,11 +113,52 @@ are inert. Enabling them requires a `boe_monitor` role and a DSN — see
 into a void. This is the cheapest gap to close and arguably the most important,
 because the alert rules themselves are already good.
 
-**No dashboards.** Grafana provisioning is wired and expects JSON at
-`config/grafana/provisioning/dashboards/json/`, but no dashboard files ship. A
-fresh Grafana starts empty. Because `allowUiUpdates: false`, dashboards built in
-the browser and not exported are lost on the next deploy — so the empty directory
-is a trap as well as a gap.
+**RESOLVED — dashboards now ship.** `config/grafana/provisioning/dashboards/json/`
+contains `boe-dev-release.json`: 16 panels covering worker pass result, staleness
+and duration, queue backlog by queue, mandate reconciliation health, per-container
+CPU/memory/restarts for `boe-dev-*`, dev-app reachability, backend readiness, TLS
+expiry, probe duration and nginx connections. Every panel query was verified to
+return data before shipping — 14/14 populated.
+
+`allowUiUpdates: false` still applies, so a dashboard built in the browser and never
+exported to that directory is lost on the next deploy. That trap is unchanged; there
+is simply now something to look at.
+
+**RESOLVED — container metrics were entirely absent, silently.** cAdvisor `v0.49.1`
+speaks Docker API 1.41 while this host's Docker requires ≥ 1.44, so its docker
+factory never registered:
+
+```
+Registration of the docker container factory failed: client version 1.41 is
+too old. Minimum supported API version is 1.44
+```
+
+The failure mode was the dangerous kind: cAdvisor stayed `up`, the scrape
+succeeded, and it reported raw cgroup paths (`id="/system.slice/…"`) with **no
+`name` label**. `prometheus.yml` drops series with an empty `name`, so every
+container metric was discarded — zero `container_*` series in the TSDB, and
+`ContainerRestartLoop` and `ContainerHighMemory` permanently inert. Nothing
+anywhere said so.
+
+Fixed by upgrading to `ghcr.io/google/cadvisor:v0.60.5`. Note the registry changed
+too: `gcr.io/cadvisor/cadvisor` only carries up to `v0.52.1`. After the upgrade, 9
+`boe-dev-*` containers and 8 `container_*` metric names are collected.
+
+**RESOLVED — `ContainerHighMemory` was inert twice over.**
+`container_spec_memory_limit_bytes` was missing from the `metric_relabel_configs`
+keep-list, so the denominator never reached the TSDB. Restoring it alone would have
+been worse than the bug: **no `boe-dev-*` container sets a memory limit** — all nine
+report `0` — so the division yields `+Inf`, which satisfies `> 0.9`, and the rule
+would have fired for every container simultaneously. The denominator is now filtered
+with `> 0`, so the rule evaluates only where a limit exists, stays silent today, and
+becomes live by itself if limits are ever set.
+
+**The "no Docker socket" claim is not accurate.** `docs/architecture/01-stack-and-components.md`
+states `/var/run/docker.sock` is not mounted into any container. `/var/run:ro` *is*
+mounted into cAdvisor, and that directory contains the socket. The read-only flag
+does not prevent socket communication: cAdvisor connected to the daemon and received
+a reply — the API-version error above came *from the daemon*. So cAdvisor has Docker
+API access, and container naming depends on it. Corrected in that document.
 
 **No log aggregation.** Loki and Promtail are named as a future phase in both the
 deployment plan (§42) and `MS_GUIDE.md`. Today log inspection is

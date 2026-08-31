@@ -172,10 +172,9 @@ Worth knowing before trusting any of this:
   makes application metrics reachable at all.
 - **Nothing is delivered anywhere.** Alertmanager routes to a null receiver, so
   all 21 alerts fire into a void. Cheapest gap to close.
-- **No dashboards ship.** A fresh Grafana starts empty, and because
-  `allowUiUpdates: false`, a dashboard built in the browser and never exported is
-  lost on the next deploy.
-- **No HTTP-level application metrics.** The backend exposes operational telemetry
+- **One dashboard ships** — `BOE dev_release`, 16 panels. `allowUiUpdates: false`,
+  so anything you build in the browser and don't export to
+  `stack/config/grafana/provisioning/dashboards/json/` is lost on the next deploy.- **No HTTP-level application metrics.** The backend exposes operational telemetry
   only — worker liveness, queue backlog, mandate staleness. No request rate,
   latency or auth-failure series. Closing that needs work in `boe_app`.
 - **`prod_release` is not deployed** — no `boe_prod_internal` network, no prod
