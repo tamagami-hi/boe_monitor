@@ -50,11 +50,24 @@ curl -s http://127.0.0.1:47434/api/health | jq .
 ```
 
 Through nginx, which also verifies the sub-path wiring. Run this from a tailnet
-device, since the vhost denies everything outside the CGNAT range:
+device. **Basic auth is enabled**, so an unauthenticated request returns `401` —
+that is the check passing, not failing:
 
 ```bash
-curl -s https://beonedge-vps.tail4ea2bc.ts.net/grafana/api/health | jq .
+curl -s -o /dev/null -w '%{http_code}\n' https://beonedge-vps.tail4ea2bc.ts.net/grafana/api/health
+# 401 expected — nginx basic auth is in front
+
+curl -s -u '<operator>' https://beonedge-vps.tail4ea2bc.ts.net/grafana/api/health | jq .
+# {"database":"ok",...} once credentials are supplied
 ```
+
+A `500` instead of `401` means `/etc/nginx/.htpasswd` is missing or unreadable by
+`www-data`. `nginx -t` does not catch that — it validates syntax, not that the
+referenced file exists.
+
+A `401` with credentials you know are correct usually means nginx cannot read the
+hash format. Re-create the entry with `htpasswd -m` (apr1) instead of `-B`
+(bcrypt).
 
 If that returns HTML instead of JSON, or the UI loads blank, the three sub-path
 settings disagree — check `GRAFANA_ROOT_URL`, `GF_SERVER_SERVE_FROM_SUB_PATH` and

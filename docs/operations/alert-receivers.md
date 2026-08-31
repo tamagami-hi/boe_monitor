@@ -90,12 +90,12 @@ Create a check with a 5-minute grace period and give me the ping URL. It goes in
 Until then: total failure of Prometheus, or of the host, is undetectable from
 outside. Every other failure mode is covered.
 
-## Decision 3 — nginx basic auth in front of Grafana (optional)
+## Decision 3 — nginx basic auth in front of Grafana
 
-Unrelated to alerting, still open from earlier. Ships commented in
-`nginx/grafana-location.conf`. Grafana's own login and the tailnet guard are the
-two active layers. `htpasswd` is not installed on the VPS
-(`apt install apache2-utils`).
+**Done.** Enabled in `nginx/grafana-location.conf` on both the `/grafana/` and
+`/grafana/api/live/` locations. The credential file is `/etc/nginx/.htpasswd`,
+created on the host and never tracked. Grafana's own login remains required and the
+tailnet guard is unchanged, so there are now three independent layers.
 
 ## What I will do once you answer
 

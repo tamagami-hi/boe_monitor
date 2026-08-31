@@ -78,7 +78,7 @@ worked here. It was still not worth a cleartext login.
 
 ### How it is kept private
 
-Two independent layers, both required, plus Grafana's own login:
+Three independent layers, all required:
 
 1. **Name.** A `*.ts.net` MagicDNS name resolves only on devices signed into this
    tailnet. It is not in public DNS.
@@ -86,11 +86,20 @@ Two independent layers, both required, plus Grafana's own login:
    Tailscale CGNAT range (`100.64.0.0/10`) and loopback. This matters because the
    block listens on the shared wildcard `:443` — without it, anything that could
    reach the port could reach Grafana by setting the `Host` header.
-3. **Grafana authentication**, with `GF_AUTH_ANONYMOUS_ENABLED=false`.
+3. **nginx basic auth**, enabled. Defence against a compromised or lost tailnet
+   device: possession of a tailnet key alone no longer reaches the dashboards.
+4. **Grafana's own login**, with `GF_AUTH_ANONYMOUS_ENABLED=false`.
 
-nginx basic auth is available as a fourth layer and ships commented out in
-`nginx/grafana-location.conf`. It is defence in depth against a compromised
-tailnet device, at the cost of a second credential to distribute.
+The credential file lives at `/etc/nginx/.htpasswd` on the host and is **not
+tracked in this repository**. The path is not a secret; its contents are. Nothing
+in git, `.env.example`, the compose file, the docs or any script contains the
+password.
+
+Basic auth is applied to **both** `location /grafana/` and
+`location /grafana/api/live/`. nginx does not inherit `auth_basic` between sibling
+locations, so protecting only the first would leave the live WebSocket path as an
+unauthenticated route into Grafana. Browsers replay credentials for the same realm
+and origin, so the upgrade still succeeds after login.
 
 ### The files, and the one line `boe_app` must add
 
