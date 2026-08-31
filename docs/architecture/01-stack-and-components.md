@@ -107,7 +107,7 @@ restore on rollback beyond configuration.
 
 **Dashboards.** Grafana provisioning is wired and reads JSON from
 `config/grafana/provisioning/dashboards/json/`, with `allowUiUpdates: false` so
-the files stay the source of truth. `boe-dev-release.json` ships there — 16 panels
+the files stay the source of truth. `boe-dev-release.json` ships there — 17 panels
 covering the dev stack's workers, mandates, containers and edge reachability.
 Because UI updates are disabled, a dashboard built in the browser and never
 exported to that directory is still lost on the next deploy.

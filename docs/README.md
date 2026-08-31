@@ -92,7 +92,7 @@ healthy:
 | [`operations/health-checks.md`](operations/health-checks.md) | The commands that answer "is monitoring actually watching anything?" |
 | [`reference/environment.md`](reference/environment.md) | Every environment variable, the port neighbourhood table, and the resolved Grafana port conflict |
 | [`reference/scrape-targets.md`](reference/scrape-targets.md) | All ten scrape jobs and the current state of each |
-| [`reference/alerts.md`](reference/alerts.md) | All twenty-one alert rules, their severities and their dependencies |
+| [`reference/alerts.md`](reference/alerts.md) | All 45 alert rules, their severities, status and dependencies |
 | [`known-gaps.md`](known-gaps.md) | What monitoring cannot see, and which older claims about that are now wrong |
 
 ## Provenance, and a warning about it

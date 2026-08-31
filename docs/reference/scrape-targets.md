@@ -1,6 +1,6 @@
 # Scrape targets
 
-Ten jobs. Source:
+Twelve jobs. Source:
 [`../../stack/config/prometheus/prometheus.yml`](../../stack/config/prometheus/prometheus.yml).
 
 | Job | Target | State |

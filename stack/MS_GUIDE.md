@@ -134,7 +134,7 @@ Everything is in `config/`, shipped from the repository and mounted read-only:
 config/
 ├── prometheus/prometheus.yml          scrape targets
 ├── prometheus/rules/boe-alerts.yml    alert rules
-├── alertmanager/alertmanager.yml      routing (ships with a null receiver)
+├── alertmanager/alertmanager.yml      routing (8 receivers, all no-op)
 ├── blackbox/blackbox.yml              probe modules
 └── grafana/provisioning/              datasources + dashboard providers
 ```

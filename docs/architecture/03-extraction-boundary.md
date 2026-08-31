@@ -210,7 +210,7 @@ tooling can be changed.
 The port collision is resolved and the files are here. What remains, in order of
 value rather than urgency:
 
-1. Wire an Alertmanager receiver. Twenty-one good rules currently fire into a null
+1. Wire an Alertmanager receiver. Forty-five rules currently fire into no-op
    receiver, which is the cheapest gap to close and the largest one open.
 2. Ship at least one dashboard JSON, so a fresh Grafana is not empty.
 3. Decide how `stack/` reaches the VPS. `boe_app`'s `export.sh` is what builds and

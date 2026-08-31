@@ -92,7 +92,7 @@ curl -s http://127.0.0.1:47431/api/v1/alerts \
 ```
 
 Remember that a firing alert sends nothing until a receiver is configured.
-Alertmanager ships with a null receiver. See
+All eight Alertmanager receivers are no-ops pending credentials. See
 [`../reference/alerts.md`](../reference/alerts.md).
 
 ## Certificate expiry, measured from outside

@@ -117,6 +117,19 @@ scrape_configs:
       # It is 0 for every boe container today, because none set a memory limit.
       # The alert guards against that explicitly rather than dividing by zero.
       #
+      # AUDIT NOTE — fs_usage_bytes in the keep list above is INERT. cAdvisor
+      # does emit it on this host (109 lines), but always with name="", because
+      # overlay2 gives it only machine-level filesystem stats and never
+      # per-container ones. The drop rule below then removes all of it, so no
+      # container_fs_usage_bytes series ever reaches the TSDB. Verified directly
+      # against the exporter, not inferred.
+      #
+      # It is kept rather than deleted because removal is behaviour-neutral either
+      # way, and the entry costs nothing while documenting the intent: if cAdvisor
+      # is ever configured to report per-container filesystem usage, this starts
+      # working with no change here. The comment exists so nobody reads the keep
+      # list and concludes container disk usage is available — it is not.
+      #
       # Drop the noisy per-container-id series with no name label.
       - source_labels: [name]
         regex: "^$"

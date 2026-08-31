@@ -109,12 +109,12 @@ not enabled, so `PostgresDown`, `PostgresConnectionsHigh` and `PostgresDeadlocks
 are inert. Enabling them requires a `boe_monitor` role and a DSN — see
 [`operations/database-exporters.md`](operations/database-exporters.md).
 
-**No notifications.** Alertmanager routes to a null receiver. Every alert fires
+**No notifications.** All eight Alertmanager receivers are no-ops. Every alert fires
 into a void. This is the cheapest gap to close and arguably the most important,
 because the alert rules themselves are already good.
 
 **RESOLVED — dashboards now ship.** `config/grafana/provisioning/dashboards/json/`
-contains `boe-dev-release.json`: 16 panels covering worker pass result, staleness
+contains `boe-dev-release.json`: 17 panels covering worker pass result, staleness
 and duration, queue backlog by queue, mandate reconciliation health, per-container
 CPU/memory/restarts for `boe-dev-*`, dev-app reachability, backend readiness, TLS
 expiry, probe duration and nginx connections. Every panel query was verified to

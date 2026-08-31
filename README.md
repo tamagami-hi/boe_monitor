@@ -30,9 +30,9 @@ stack/
 ├── MS_GUIDE.md                          the on-VPS operator guide
 ├── _boe_lib.sh  _boe_deploy.sh  _boe_rollback.sh    vendored from boe_app
 └── config/
-    ├── prometheus/prometheus.yml         10 scrape jobs
-    ├── prometheus/rules/boe-alerts.yml   21 alert rules in 9 groups
-    ├── alertmanager/alertmanager.yml     routing (ships a null receiver)
+    ├── prometheus/prometheus.yml         12 scrape jobs
+    ├── prometheus/rules/boe-alerts.yml   45 alert rules in 10 groups
+    ├── alertmanager/alertmanager.yml     routing (8 receivers, all no-op)
     ├── blackbox/blackbox.yml             probe modules
     └── grafana/provisioning/             datasources + dashboard providers
 ```
@@ -170,9 +170,9 @@ Worth knowing before trusting any of this:
 - **This stack no longer starts without the dev stack.** Prometheus and blackbox
   attach to `boe_dev_internal`, which is `external`. Deliberate trade — it is what
   makes application metrics reachable at all.
-- **Nothing is delivered anywhere.** Alertmanager routes to a null receiver, so
-  all 21 alerts fire into a void. Cheapest gap to close.
-- **One dashboard ships** — `BOE dev_release`, 16 panels. `allowUiUpdates: false`,
+- **Nothing is delivered anywhere.** All 8 Alertmanager receivers are no-ops, so
+  all 45 alerts fire into a void. Cheapest gap to close.
+- **One dashboard ships** — `BOE dev_release`, 17 panels. `allowUiUpdates: false`,
   so anything you build in the browser and don't export to
   `stack/config/grafana/provisioning/dashboards/json/` is lost on the next deploy.- **No HTTP-level application metrics.** The backend exposes operational telemetry
   only — worker liveness, queue backlog, mandate staleness. No request rate,
