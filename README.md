@@ -1,193 +1,116 @@
-# boe_monitor
+# BeOnEdge Monitoring
 
-The BeOnEdge monitoring stack: Prometheus, Grafana, Alertmanager and five
-exporters, deployed and rolled back independently of the application stacks.
+[![PromQL](https://img.shields.io/badge/PromQL-E6522C?style=flat-square&logo=prometheus&logoColor=white)](stack/config/prometheus/rules/boe-alerts.yml)
+[![YAML](https://img.shields.io/badge/YAML-CB171E?style=flat-square&logo=yaml&logoColor=white)](stack/docker-compose.monitor_service.yml)
+[![Bash](https://img.shields.io/badge/Bash-41633D?style=flat-square&logo=gnubash&logoColor=white)](stack/ms_deploy.sh)
+[![JSON](https://img.shields.io/badge/JSON-323232?style=flat-square&logo=json&logoColor=white)](stack/config/grafana/provisioning/dashboards/json/boe-dev-release.json)
 
-`boe_app` **emits** telemetry. This repository **collects, stores, visualises and
-alerts on** it. A `/metrics` endpoint is emission and stays in the backend; a
-scrape job that reads it is collection and lives here. That boundary is set out in
-[`docs/architecture/03-extraction-boundary.md`](docs/architecture/03-extraction-boundary.md).
+[![Prometheus 2.55.1](https://img.shields.io/badge/Prometheus-2.55.1-E6522C?style=flat-square&logo=prometheus&logoColor=white)](stack/config/prometheus/prometheus.yml)
+[![Grafana 11.4.0](https://img.shields.io/badge/Grafana-11.4.0-F46800?style=flat-square&logo=grafana&logoColor=white)](stack/config/grafana/provisioning/)
+[![Alertmanager 0.27.0](https://img.shields.io/badge/Alertmanager-0.27.0-BA492E?style=flat-square)](stack/config/alertmanager/alertmanager.yml)
+[![Docker Compose](https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](stack/docker-compose.monitor_service.yml)
 
-## Layout
+Infrastructure and application monitoring for [BeOnEdge](https://github.com/tamagami-hi/boe_app). The application publishes metrics. This repository defines how Prometheus collects them, which conditions trigger alerts and what operators see in Grafana. Monitoring can be deployed and rolled back independently of the application.
 
-```
-stack/    the deployable stack — a flat mirror of the live VPS directory
-nginx/    the vhost and snippet that put Grafana on the tailnet
-docs/     design, operations and reference documentation
-```
+[Architecture](#architecture) · [Alert rules](stack/config/prometheus/rules/boe-alerts.yml) · [Run the tests](#test-the-alert-rules) · [Operations guide](docs/operations/health-checks.md)
 
-`stack/` mirrors `/srv/dev_stack/BOE_APP/monitor_service/` on the VPS exactly,
-including the three `_boe_*.sh` libraries sitting flat beside the deploy scripts.
-That is not an accident of tidiness — `ms_deploy.sh` and `ms_rollback.sh` source
-their siblings from `$HERE`, so rearranging the directory breaks them.
+| Scrape jobs | Alert rules | Rule groups | Test scenarios | Dashboard panels |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 45 | 10 | 19 | 14 |
 
-```
-stack/
-├── docker-compose.monitor_service.yml   nine services, upstream images only
-├── .env.example                         the environment contract
-├── paths.json                           path contract (mode 600, tracked)
-├── ms_deploy.sh  ms_rollback.sh         VPS-native deploy and rollback
-├── MS_GUIDE.md                          the on-VPS operator guide
-├── _boe_lib.sh  _boe_deploy.sh  _boe_rollback.sh    vendored from boe_app
-└── config/
-    ├── prometheus/prometheus.yml         12 scrape jobs
-    ├── prometheus/rules/boe-alerts.yml   45 alert rules in 10 groups
-    ├── alertmanager/alertmanager.yml     routing (8 receivers, all no-op)
-    ├── blackbox/blackbox.yml             probe modules
-    └── grafana/provisioning/             datasources + dashboard providers
+These counts describe the checked-in configuration. Some targets are optional or planned. **The eight Alertmanager receivers have no delivery integrations configured.** Rules can fire without anyone receiving a notification. See [receiver configuration](docs/operations/alert-receivers.md).
+
+## When the backend is up but the metrics disappear
+
+A successful scrape tells you that Prometheus could read the endpoint. It cannot tell you whether a release accidentally removed the worker metrics. If those series disappear, a rule looking for an overdue worker can go silent just when it matters most.
+
+The `BackendUpButNoApplicationMetrics` rule checks for this failure separately:
+
+```promql
+up{job=~"boe_backend_.*",deploy_state="expected"} == 1
+  unless on(environment)
+count by (environment) (boe_worker_last_success)
 ```
 
-## The nine services
+The left side selects reachable backends expected to be running. The right side identifies environments reporting a worker series. The difference is a set of successful scrapes with missing worker telemetry. If the condition persists for 15 minutes, the rule fires at critical severity.
 
-| Service | Exposure | Purpose |
+| Observation | What to investigate | Relevant alert |
 | --- | --- | --- |
-| `grafana` | `127.0.0.1:47434` → nginx | Dashboards. The only service intended to be proxied. |
-| `prometheus` | `127.0.0.1:47431` | Metrics store and rule evaluation. Loopback debugging only. |
-| `alertmanager` | `127.0.0.1:47432` | Alert routing. Loopback only. |
-| `blackbox_exporter` | `127.0.0.1:47433` | External HTTPS, TLS-expiry and readiness probes. |
-| `node_exporter` | internal | Host CPU, memory, disk, network. |
-| `cadvisor` | internal | Per-container CPU, memory, restart counts. |
-| `nginx_exporter` | internal | Translates nginx `stub_status` into Prometheus format. |
-| `postgres_exporter_prod` | internal, profile `with-prod-db` | Production database internals. |
-| `postgres_exporter_dev` | internal, profile `with-dev-db` | Development database internals. |
+| An expected scrape fails | Target availability and connectivity | `ScrapeTargetDown` |
+| Scrapes succeed but worker series disappear | Application instrumentation or metric names | `BackendUpButNoApplicationMetrics` |
+| Worker timestamps stop advancing | Whether the worker is still completing work | `WorkerPassStale` |
 
-Every published port binds `127.0.0.1`, never `0.0.0.0`. Grafana is the only one
-that may ever be proxied; Prometheus in particular is an unauthenticated read
-model of the whole estate and must never be publicly reachable.
+The missing-series check operates **per environment**. One reporting worker can satisfy it. The [rule tests](stack/config/prometheus/tests/boe-alerts.test.yml) are a useful starting point for understanding which failures the rules distinguish.
 
-`/var/run/docker.sock` is **not** mounted into any container and must not be —
-mounting it grants that container root on the host.
+## Architecture
 
-## Grafana is on 47434, not 47430
-
-This is the one behavioural change made when the stack was extracted. `47430` is
-published by `boe-payment-service` in the `boe_landing` stack, so Grafana could
-not bind its old default and would not have started — while the rest of the stack
-came up fine, leaving Prometheus collecting with no way to look at it.
-
-Do not move it back. Full history and the 474xx port neighbourhood table are in
-[`docs/reference/environment.md`](docs/reference/environment.md).
-
-## Deploying
-
-This stack is **never run from this working copy.** It runs on the VPS, reached as
-`ssh beonedge`, from:
-
-```
-/srv/dev_stack/BOE_APP/monitor_service
+```mermaid
+flowchart TD
+    A[Application metrics] --> P[Prometheus]
+    H[Host and container exporters] --> P
+    X[HTTP and TLS probes] --> P
+    D[NGINX and database exporters] --> P
+    P -->|Query results| G[Grafana]
+    P -->|Firing alerts| M[Alertmanager]
+    M --> R[Receiver routes]
+    R -.->|Requires configuration| N[Notification destination]
 ```
 
-`stack/` is what gets shipped into that directory. Nothing here is meant to be
-brought up locally — the compose file binds host ports, mounts `/` read-only for
-`node_exporter` and cAdvisor, and attaches to the application stacks' networks.
+[Prometheus](stack/config/prometheus/prometheus.yml) defaults to a 30-second scrape interval and a 30-second evaluation interval. [Alertmanager](stack/config/alertmanager/alertmanager.yml) groups related alerts by name, environment and component. Individual routes can override the default notification timing.
 
-The directory already exists on the VPS, but holds only zero-byte placeholders: the
-stack has never actually been deployed. So the first deploy is a genuine first
-deploy, not an upgrade — expect an empty Grafana and an empty metrics store.
+### What the nine services do
 
-Ship `stack/` into it flat — all of it, including the three `_boe_*.sh` libraries,
-which `ms_deploy.sh` and `ms_rollback.sh` source from their own directory. Then:
+The [Compose file](stack/docker-compose.monitor_service.yml) defines three monitoring services and six exporter instances. Development and production each have a separate PostgreSQL exporter, giving five distinct exporter types.
+
+| Service | Signals or responsibility |
+| --- | --- |
+| Prometheus | Time-series storage, scrape health and rule evaluation |
+| Grafana | Provisioned dashboards backed by Prometheus |
+| Alertmanager | Grouping, routing and repeat intervals |
+| Node Exporter | Host CPU, memory, disk and network activity |
+| cAdvisor | Container resource usage and lifecycle signals |
+| Blackbox Exporter | HTTPS reachability, certificate expiry and readiness checks |
+| NGINX Prometheus Exporter | Metrics from NGINX `stub_status` |
+| PostgreSQL Exporter × 2 | Optional database metrics, enabled separately per environment |
+
+### Monitoring the monitors
+
+The [alert catalogue](docs/reference/alerts.md) covers availability, certificates, containers, host resources, databases, workers and application workflows. It also checks the monitoring stack itself. For example, a running cAdvisor process can stop returning container metrics, and Prometheus can continue serving queries after a configuration reload fails.
+
+The [Grafana dashboard](stack/config/grafana/provisioning/dashboards/json/boe-dev-release.json) is versioned as JSON. Persist dashboard changes in the repository so the next deployment reproduces them. See [dashboard provisioning](stack/config/grafana/provisioning/dashboards/boe.yml).
+
+## Test the alert rules
+
+Run both checks from the repository root with Docker. They use the Prometheus version pinned in Compose, mount only the rule configuration read-only and require no live targets or database credentials. Docker may need to fetch the image on first use.
 
 ```bash
-ssh beonedge
-cd /srv/dev_stack/BOE_APP/monitor_service
-cp .env.example .env && chmod 600 .env
-chmod 600 paths.json    # git cannot store 600; re-apply after shipping
-chmod +x ms_deploy.sh ms_rollback.sh
-$EDITOR .env            # GRAFANA_ADMIN_PASSWORD is required, no default
-./ms_deploy.sh
+docker run --rm --network none \
+  -v "$PWD/stack/config/prometheus:/etc/prometheus:ro" \
+  --entrypoint promtool prom/prometheus:v2.55.1 \
+  check rules /etc/prometheus/rules/boe-alerts.yml
+
+docker run --rm --network none \
+  -v "$PWD/stack/config/prometheus:/etc/prometheus:ro" \
+  --entrypoint promtool prom/prometheus:v2.55.1 \
+  test rules /etc/prometheus/tests/boe-alerts.test.yml
 ```
 
-There is no ship script in this repository yet — `boe_app`'s `export.sh` is what
-builds and ships stack bundles today, so getting `stack/` onto the VPS is currently
-a manual step. Note also that `boe_app` still carries its own copy of this stack
-targeting the same directory, with the **old, unbindable `GRAFANA_PORT=47430`**.
-Deploy only from here. See
-[`docs/architecture/03-extraction-boundary.md`](docs/architecture/03-extraction-boundary.md).
+The first command validates rule definitions. The second evaluates [synthetic time series](stack/config/prometheus/tests/boe-alerts.test.yml) and compares the resulting alerts with expected outcomes. Cases include missing metrics, stale workers, container restarts and targets deliberately marked as absent. Passing these checks does not verify live scrapes or notification delivery.
 
-Then reach Grafana in a browser, on the tailnet:
+## Deployment and rollback
 
-```
-https://beonedge-vps.tail4ea2bc.ts.net/grafana/
-```
+This stack depends on an existing application network. Review the [environment contract](docs/reference/environment.md) and [deployment guide](docs/operations/deploy-and-rollback.md) before running it. Keep the scripts in [stack/](stack/) together because deployment and rollback load helper libraries from the same directory.
 
-or via the memorable alias, which 301-redirects there:
+1. **Check prerequisites.** Confirm which environments exist and which [scrape targets](docs/reference/scrape-targets.md) should be active. Database exporters are opt-in.
+2. **Deploy independently.** The [deployment script](stack/ms_deploy.sh) checks Grafana health. The [rollback script](stack/ms_rollback.sh) restores the previous Compose and configuration files.
+3. **Verify coverage.** Follow the [health checks](docs/operations/health-checks.md) to compare expected targets with successful scrapes. Check that application series are present and test notification delivery separately.
 
-```
-http://monitor.boe.app.internal/
-```
+Only Grafana is intended for proxy access. Keep the other published services on loopback and the Docker socket out of containers. See the [network design](docs/architecture/02-network-exposure-and-access.md).
 
-That alias needs a hosts entry on each operator device, because MagicDNS does not
-resolve `.internal`:
+## Coverage limits
 
-```
-100.122.85.101 monitor.boe.app.internal
-```
+- The backend exposes operational signals such as worker activity and backlog. Request latency and HTTP error rates require additional application instrumentation.
+- The NGINX exporter depends on a status endpoint reachable from the exporter network. See the [application-side prerequisite](docs/operations/boe-app-changes.md).
+- A configured scrape job does not establish that its target is deployed. Consult the [known gaps](docs/known-gaps.md) before interpreting missing data.
 
-Both require the two nginx files in [`nginx/`](nginx) to be installed, including
-**one line added to `boe_app`'s tailscale vhost** — see
-[`docs/architecture/02-network-exposure-and-access.md`](docs/architecture/02-network-exposure-and-access.md).
-
-The SSH tunnel needs no nginx at all, which makes it the fallback when the proxy
-itself is what you are debugging:
-
-```bash
-ssh -L 3000:127.0.0.1:47434 beonedge
-# then open http://localhost:3000
-```
-
-A "version" here is a **configuration revision**, not an image tag — every service
-is a pinned upstream image, so deploy pulls rather than loading tarballs, and
-rollback restores the previous compose file and `config/` tree. Full procedure in
-[`docs/operations/deploy-and-rollback.md`](docs/operations/deploy-and-rollback.md).
-
-Everything in `config/` is mounted read-only and re-shipped by every deploy. Edit
-it **here**, never on the VPS; an on-VPS edit is silently overwritten by the next
-deploy.
-
-## The one check worth running
-
-After any deploy, the question is not "is Grafana up" but "what is monitoring
-blind to":
-
-```bash
-curl -s http://127.0.0.1:47431/api/v1/targets \
-  | jq -r '.data.activeTargets[] | "\(.health)\t\(.labels.job)\t\(.lastError // "")"'
-```
-
-`nginx`, `postgres_prod` and `postgres_dev` are expected `down` in the shipped
-configuration. More in
-[`docs/operations/health-checks.md`](docs/operations/health-checks.md).
-
-## Known state
-
-Worth knowing before trusting any of this:
-
-- **`nginx` metrics need one line in `boe_app`.** `stub_status` is installed and
-  live, but binds `127.0.0.1:8080`, which no container can reach. Unlike the backend
-  jobs this cannot be fixed here, because nginx runs on the host. Exact patch in
-  [`docs/operations/boe-app-changes.md`](docs/operations/boe-app-changes.md).
-- **This stack no longer starts without the dev stack.** Prometheus and blackbox
-  attach to `boe_dev_internal`, which is `external`. Deliberate trade — it is what
-  makes application metrics reachable at all.
-- **Nothing is delivered anywhere.** All 8 Alertmanager receivers are no-ops, so
-  all 45 alerts fire into a void. Cheapest gap to close.
-- **One dashboard ships** — `BOE dev_release`, 17 panels. `allowUiUpdates: false`,
-  so anything you build in the browser and don't export to
-  `stack/config/grafana/provisioning/dashboards/json/` is lost on the next deploy.- **No HTTP-level application metrics.** The backend exposes operational telemetry
-  only — worker liveness, queue backlog, mandate staleness. No request rate,
-  latency or auth-failure series. Closing that needs work in `boe_app`.
-- **`prod_release` is not deployed** — no `boe_prod_internal` network, no prod
-  containers. Every prod-targeted job and alert is inert. Its subnet will need
-  checking against the `/metrics` allowlist before it deploys.
-- **The `boe_app` copy has not been deleted**, and it targets the same directory
-  with the old unbindable `GRAFANA_PORT=47430`. Deploy only from here. Sequenced in
-  [`docs/architecture/03-extraction-boundary.md`](docs/architecture/03-extraction-boundary.md).
-- **Three shell libraries are vendored** from `boe_app` and can drift silently.
-  Same document.
-
-Full register: [`docs/known-gaps.md`](docs/known-gaps.md).
-
-## Documentation
-
-Start at [`docs/README.md`](docs/README.md) for the full reading order.
+[Documentation index](docs/README.md) · [Application and monitoring responsibilities](docs/architecture/03-extraction-boundary.md) · [Database exporters](docs/operations/database-exporters.md)
