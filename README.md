@@ -20,6 +20,19 @@ Infrastructure and application monitoring for [BeOnEdge](https://github.com/tama
 
 These counts describe the checked-in configuration. Some targets are optional or planned. **The eight Alertmanager receivers have no delivery integrations configured.** Rules can fire without anyone receiving a notification. See [receiver configuration](docs/operations/alert-receivers.md).
 
+## What it watches
+
+| Target | How it is read | Example alerts |
+| --- | --- | --- |
+| Application backend and workers | The backend's `/metrics` endpoint | A worker pass is overdue or failed |
+| Public app addresses | HTTPS probes | Endpoint down, certificate about to expire |
+| Backend readiness | Readiness probes on the internal network | Backend running but not ready |
+| NGINX | `stub_status` through its exporter | Exporter cannot reach NGINX |
+| PostgreSQL | One optional exporter per environment | Database down, too many connections, deadlocks |
+| Containers | cAdvisor | Restart loops, expected containers missing |
+| Host | Node Exporter | Low disk space, high CPU, memory pressure |
+| The monitoring stack itself | Metrics from Prometheus, Grafana and Alertmanager | Service down, configuration reload failed |
+
 ## When the backend is up but the metrics disappear
 
 A successful scrape tells you that Prometheus could read the endpoint. It cannot tell you whether a release accidentally removed the worker metrics. If those series disappear, a rule looking for an overdue worker can go silent just when it matters most.
